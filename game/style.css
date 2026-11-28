@@ -93,8 +93,8 @@ body { color: var(--text); font-family: var(--mono); user-select: none; -webkit-
   position: absolute; inset: 0; opacity: 0; transition: opacity 0.18s;
   background: radial-gradient(ellipse at center, transparent 42%, rgba(190, 20, 40, 0.7) 100%);
 }
-#low-health { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); color: var(--red); font-size: 11px; letter-spacing: 4px; opacity: 0; animation: pulse 0.8s infinite alternate; }
-#low-health.on { opacity: 1; }
+#low-health { position: absolute; left: 50%; bottom: 92px; transform: translateX(-50%); color: var(--red); font-size: 11px; letter-spacing: 4px; opacity: 0; }
+#low-health.on { opacity: 1; animation: pulse 0.8s infinite alternate; }
 
 .stat-label { font-size: 11px; letter-spacing: 1.5px; color: var(--muted); margin-bottom: 7px; }
 .stat-label strong { font-size: 20px; color: var(--text); margin-left: 7px; }

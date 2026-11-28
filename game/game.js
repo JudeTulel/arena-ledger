@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { MAPS, getMap } from './maps.js';
+import { findWalkablePath } from './navigation.js';
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD, MATCH_PKG_PATH,
   levelForXp, levelProgress, characterById, weaponById, cssColor
@@ -11,6 +12,12 @@ import {
 
 const $ = (id) => document.getElementById(id);
 const EYE = 1.62;
+const CROUCH_EYE = 1.05;
+const CROUCH_COLLIDER_HEIGHT = 1.2;
+const DASH_DURATION = 0.16;
+const DASH_COOLDOWN = 1.2;
+const DASH_SPEED = 15;
+const SLIDE_DURATION = 0.48;
 const myId = 'PL-' + Math.random().toString(36).slice(2, 8).toUpperCase();
 const keys = new Set();
 const raycaster = new THREE.Raycaster();
@@ -60,6 +67,14 @@ const state = {
   yaw: 0,
   pitch: 0,
   pos: new THREE.Vector3(0, EYE, 20),
+  eyeHeight: EYE,
+  crouching: false,
+  slideTimer: 0,
+  slideSpeed: 0,
+  slideDir: new THREE.Vector3(),
+  dashTimer: 0,
+  dashCooldown: 0,
+  dashDir: new THREE.Vector3(),
   velY: 0,
   grounded: true,
   dead: false,
@@ -208,6 +223,8 @@ function detectWallet() {
     wireWalletActions();
   } else {
     setWalletStatus('ADENA NOT INSTALLED · DEMO MODE (REWARDS SIMULATED)', 'error');
+    const entryLabel = $('play-btn')?.querySelector('small');
+    if (entryLabel) entryLabel.textContent = 'FREE DEMO';
     ['buy-btn', 'faucet-btn', 'claim-btn', 'withdraw-btn'].forEach(id => {
       const b = $(id);
       if (b) b.disabled = true;
@@ -380,10 +397,16 @@ function resetPlayer() {
   state.dead = false;
   state.velY = 0;
   state.grounded = true;
+  state.eyeHeight = EYE;
+  state.crouching = false;
+  state.slideTimer = 0;
+  state.slideSpeed = 0;
+  state.dashTimer = 0;
+  state.dashCooldown = 0;
   const groundY = state.world.groundHeight ?? 0;
   const spawns = state.world.playerSpawns;
   const sp = spawns[Math.floor(Math.random() * spawns.length)];
-  state.pos.set(sp.x, groundY + EYE, sp.z);
+  state.pos.set(sp.x, groundY + state.eyeHeight, sp.z);
   state.yaw = Math.atan2(sp.x, sp.z); // face the middle of the arena
   state.pitch = 0;
   state.ammo = weaponById(state.weaponId).magazine;
@@ -391,6 +414,28 @@ function resetPlayer() {
   state.nextFire = performance.now() + 200;
   camera.position.copy(state.pos);
   camera.rotation.set(state.pitch, state.yaw, 0);
+}
+
+function setBotDestination(bot, target) {
+  const groundY = state.world.groundHeight ?? 0;
+  bot.waypoint.copy(target);
+  bot.path = findWalkablePath(state.world, bot.group.position, target, {
+    feet: groundY,
+    radius: 0.45,
+    height: 1.8
+  });
+  bot.pathIndex = 0;
+  bot.stuckFor = 0;
+}
+
+function chooseBotWaypoint(bot) {
+  const groundY = state.world.groundHeight ?? 0;
+  const spawns = state.world.botSpawns.length
+    ? state.world.botSpawns
+    : [new THREE.Vector3(8, groundY, 8)];
+  const options = spawns.filter(spot => spot.distanceToSquared(bot.group.position) > 4);
+  const pool = options.length ? options : spawns;
+  setBotDestination(bot, pool[Math.floor(Math.random() * pool.length)]);
 }
 
 function spawnBots(count) {
@@ -402,8 +447,12 @@ function spawnBots(count) {
     bot.group.position.copy(spot);
     bot.spawn = spot.clone();
     bot.group.position.y = bot.spawn.y = state.world.groundHeight ?? 0;
-    bot.waypoint = spots[(i + 2) % spots.length].clone();
+    bot.waypoint = new THREE.Vector3();
     bot.speed = 2.5 + i * 0.28;
+    bot.path = [];
+    bot.pathIndex = 0;
+    bot.stuckFor = 0;
+    setBotDestination(bot, spots[(i + 2) % spots.length]);
     bot.nextShot = performance.now() + 1800 + i * 450;
     scene.add(bot.group);
     state.bots.push(bot);
@@ -667,6 +716,19 @@ function hasLineOfSight(from, to) {
   return !blocked;
 }
 
+function startDash() {
+  if (!state.started || state.dead || state.dashCooldown > 0) return;
+  const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+  const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
+  const forwardInput = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+  const strafeInput = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+  const direction = forward.multiplyScalar(forwardInput).add(right.multiplyScalar(strafeInput));
+  if (direction.lengthSq() === 0) direction.copy(forward.set(-Math.sin(state.yaw), 0, -Math.cos(state.yaw)));
+  state.dashDir.copy(direction.normalize());
+  state.dashTimer = DASH_DURATION;
+  state.dashCooldown = DASH_COOLDOWN;
+}
+
 function updatePlayer(dt, now) {
   if (state.dead) {
     $('respawn-count').textContent = String(Math.max(1, Math.ceil((state.respawnAt - now) / 1000)));
@@ -679,25 +741,61 @@ function updatePlayer(dt, now) {
 
   const char = characterById(state.charId);
   const groundY = state.world.groundHeight ?? 0;
+  const wasCrouching = state.crouching;
+  state.crouching = keys.has('ShiftLeft') || keys.has('ShiftRight');
+  const feetBeforeStance = state.pos.y - state.eyeHeight;
+  const targetEyeHeight = state.crouching ? CROUCH_EYE : EYE;
+  state.eyeHeight += (targetEyeHeight - state.eyeHeight) * Math.min(1, dt * 14);
+  state.pos.y = Math.max(groundY, feetBeforeStance) + state.eyeHeight;
   const forwardInput = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
   const strafeInput = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-  const speed = char.speed * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1.18 : 1);
+  const speed = char.speed;
 
   const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
   const move = forward.multiplyScalar(forwardInput).add(right.multiplyScalar(strafeInput));
-  if (move.lengthSq() > 0) {
-    move.normalize().multiplyScalar(speed * dt);
-    const feet = state.pos.y - EYE;
-    if (!state.world.blocked(state.pos.x + move.x, state.pos.z, feet)) state.pos.x += move.x;
-    if (!state.world.blocked(state.pos.x, state.pos.z + move.z, feet)) state.pos.z += move.z;
+  if (state.crouching && !wasCrouching && state.grounded && move.lengthSq() > 0) {
+    state.slideDir.copy(move).normalize();
+    state.slideSpeed = Math.max(state.slideSpeed, speed * 1.3);
+    state.slideTimer = SLIDE_DURATION;
+  }
+  if (!state.crouching) { state.slideTimer = 0; state.slideSpeed = 0; }
+  state.dashCooldown = Math.max(0, state.dashCooldown - dt);
+
+  const horizontalMove = new THREE.Vector3();
+  if (state.dashTimer > 0) {
+    const dashStep = Math.min(dt, state.dashTimer);
+    state.dashTimer = Math.max(0, state.dashTimer - dashStep);
+    horizontalMove.copy(state.dashDir).multiplyScalar(DASH_SPEED * dashStep);
+  } else if (state.crouching && state.slideTimer > 0) {
+    const slideStep = Math.min(dt, state.slideTimer);
+    state.slideTimer = Math.max(0, state.slideTimer - slideStep);
+    state.slideSpeed = Math.max(speed * 0.62, state.slideSpeed - 9 * slideStep);
+    horizontalMove.copy(state.slideDir).multiplyScalar(state.slideSpeed * slideStep);
+  } else if (move.lengthSq() > 0) {
+    horizontalMove.copy(move).normalize().multiplyScalar(speed * (state.crouching ? 0.62 : 1) * dt);
+  }
+
+  if (horizontalMove.lengthSq() > 0) {
+    const feet = state.pos.y - state.eyeHeight;
+    const radius = state.crouching ? 0.38 : 0.45;
+    const height = state.crouching ? CROUCH_COLLIDER_HEIGHT : 1.8;
+    const nextX = state.pos.x + horizontalMove.x;
+    const nextZ = state.pos.z + horizontalMove.z;
+    if (!state.world.blocked(nextX, nextZ, feet, radius, height)) {
+      state.pos.x = nextX;
+      state.pos.z = nextZ;
+    } else {
+      if (!state.world.blocked(nextX, state.pos.z, feet, radius, height)) state.pos.x = nextX;
+      if (!state.world.blocked(state.pos.x, nextZ, feet, radius, height)) state.pos.z = nextZ;
+    }
   }
 
   if (keys.has('Space') && state.grounded) { state.velY = 5.2; state.grounded = false; }
   state.velY -= 15 * dt;
-  let feet = state.pos.y - EYE + state.velY * dt;
+  let feet = state.pos.y - state.eyeHeight + state.velY * dt;
   if (feet <= groundY) { feet = groundY; state.velY = 0; state.grounded = true; }
-  state.pos.y = feet + EYE;
+  state.pos.y = feet + state.eyeHeight;
 
   camera.position.copy(state.pos);
   camera.rotation.set(state.pitch, state.yaw, 0);
@@ -726,7 +824,7 @@ function updateBots(dt, now) {
         bot.hp = bot.maxHp;
         bot.group.visible = true;
         bot.group.position.copy(bot.spawn);
-        bot.waypoint.copy(bot.spawn);
+        chooseBotWaypoint(bot);
       }
       continue;
     }
@@ -735,19 +833,37 @@ function updateBots(dt, now) {
     const groundY = state.world.groundHeight ?? 0;
     pos.y = groundY;
     const prevX = pos.x, prevZ = pos.z;
-    const dxw = bot.waypoint.x - pos.x;
-    const dzw = bot.waypoint.z - pos.z;
-    const distW = Math.hypot(dxw, dzw);
-    if (distW < 1.2) {
-      const spawns = state.world.botSpawns;
-      bot.waypoint.copy(spawns[Math.floor(Math.random() * spawns.length)]);
-    } else {
-      const nx = pos.x + (dxw / distW) * bot.speed * dt;
-      const nz = pos.z + (dzw / distW) * bot.speed * dt;
-      if (!state.world.blocked(nx, pos.z, groundY, 0.45, 1.8)) pos.x = nx;
-      if (!state.world.blocked(pos.x, nz, groundY, 0.45, 1.8)) pos.z = nz;
+    let distW = Math.hypot(bot.waypoint.x - pos.x, bot.waypoint.z - pos.z);
+    if (distW < 1.2) chooseBotWaypoint(bot);
+    let routePoint = bot.path?.[bot.pathIndex];
+    if (routePoint && Math.hypot(routePoint.x - pos.x, routePoint.z - pos.z) < 0.55) {
+      bot.pathIndex++;
+      routePoint = bot.path?.[bot.pathIndex];
+    }
+    if (!routePoint) routePoint = bot.waypoint;
+    const dxw = routePoint.x - pos.x;
+    const dzw = routePoint.z - pos.z;
+    const routeDistance = Math.hypot(dxw, dzw);
+    let moved = false;
+    if (routeDistance > 0.02) {
+      const step = Math.min(bot.speed * dt, routeDistance);
+      const nx = pos.x + (dxw / routeDistance) * step;
+      const nz = pos.z + (dzw / routeDistance) * step;
+      if (!state.world.blocked(nx, nz, groundY, 0.45, 1.8)) {
+        pos.x = nx;
+        pos.z = nz;
+        moved = true;
+      } else {
+        const oldX = pos.x, oldZ = pos.z;
+        if (!state.world.blocked(nx, pos.z, groundY, 0.45, 1.8)) pos.x = nx;
+        if (!state.world.blocked(pos.x, nz, groundY, 0.45, 1.8)) pos.z = nz;
+        moved = Math.hypot(pos.x - oldX, pos.z - oldZ) > 0.001;
+      }
       bot.group.rotation.y = Math.atan2(-dxw, -dzw);
     }
+    bot.stuckFor = moved ? 0 : (bot.stuckFor || 0) + dt;
+    if (bot.stuckFor > 0.75) chooseBotWaypoint(bot);
+    distW = Math.hypot(bot.waypoint.x - pos.x, bot.waypoint.z - pos.z);
     const horizontalSpeed = Math.hypot(pos.x - prevX, pos.z - prevZ) / Math.max(dt, 0.001);
     updateLocomotion(bot, horizontalSpeed);
 
@@ -778,8 +894,10 @@ function syncRemotes(dt, now) {
     const prevRemoteX = remote.group.position.x, prevRemoteZ = remote.group.position.z;
     if (Array.isArray(s.pos) && s.pos.length >= 3) {
       const groundY = state.world.groundHeight ?? 0;
+      const crouching = !!s.crouching;
+      remote.group.scale.y = crouching ? 0.78 : 1;
       remote.group.position.lerp(
-        new THREE.Vector3(s.pos[0], Math.max(groundY, s.pos[1] - EYE), s.pos[2]),
+        new THREE.Vector3(s.pos[0], Math.max(groundY, s.pos[1] - (crouching ? CROUCH_EYE : EYE)), s.pos[2]),
         Math.min(1, dt * 12)
       );
     }
@@ -894,7 +1012,8 @@ function broadcastState(now) {
       pos: [+state.pos.x.toFixed(2), +state.pos.y.toFixed(2), +state.pos.z.toFixed(2)],
       rot: [+state.yaw.toFixed(3), +state.pitch.toFixed(3)],
       weapon: state.weaponId,
-      shooting: state.shooting
+      shooting: state.shooting,
+      crouching: state.crouching
     });
   } catch (err) { /* network is optional */ }
 }
@@ -987,6 +1106,7 @@ document.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (!state.started) return;
   if (e.code === 'KeyR') startReload();
+  if (e.code === 'KeyE' && !e.repeat) startDash();
   if (e.code.startsWith('Digit')) {
     const index = Number(e.code.slice(5)) - 1;
     const unlocked = WEAPONS.filter((w) => w.level <= state.level);
