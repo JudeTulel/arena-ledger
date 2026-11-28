@@ -1,6 +1,8 @@
 // ARENA LEDGER — self-contained three.js first-person shooter client.
 // Optional globals: window.ArenaNet and window.ArenaWallet (loaded via <script> tags).
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { MAPS, getMap } from './maps.js';
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD, MATCH_PKG_PATH,
@@ -79,6 +81,8 @@ const state = {
 };
 
 let viewModel = null;
+let soldierScene = null;
+let soldierClips = {};
 let muzzleFlash = null;
 let muzzleLight = null;
 let toastTimer = 0;
@@ -250,8 +254,63 @@ function createAvatar(name, color, kind, id, hp) {
   gun.position.set(0.32, 1.2, -0.4);
   group.add(gun);
 
-  group.traverse((obj) => { if (obj.isMesh) obj.userData.entity = entity; });
+  entity.procMeshes = [];
+  group.traverse((obj) => {
+    if (obj.isMesh) { obj.userData.entity = entity; entity.procMeshes.push(obj); }
+  });
+
+  if (soldierScene) {
+    const model = cloneSkeleton(soldierScene);
+    model.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.material = obj.material.clone();
+        if (obj.material.color) obj.material.color.multiply(new THREE.Color(color));
+        obj.userData.entity = entity;
+      }
+    });
+    const box = new THREE.Box3().setFromObject(model);
+    const height = box.max.y - box.min.y;
+    if (height > 0) model.scale.setScalar(1.9 / height);
+    const scaled = new THREE.Box3().setFromObject(model);
+    model.position.y -= scaled.min.y;
+    group.add(model);
+
+    const mixer = new THREE.AnimationMixer(model);
+    const actions = {};
+    for (const [name, clip] of Object.entries(soldierClips)) actions[name] = mixer.clipAction(clip);
+    entity.anim = { mixer, actions, current: null, desired: null };
+    entity.procMeshes.forEach(m => { m.visible = false; });
+    playClip(entity, 'idle', true, 0);
+  }
   return entity;
+}
+
+function playClip(ent, name, loop = false, blend = 0.18) {
+  const anim = ent && ent.anim;
+  if (!anim || !anim.actions[name]) return;
+  const next = anim.actions[name];
+  if (anim.desired === name && loop) return;
+  if (next === anim.current && !loop) return;
+  next.enabled = true;
+  next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
+  next.clampWhenFinished = !loop;
+  if (!loop) next.reset();
+  next.fadeIn(blend).play();
+  if (anim.current && anim.current !== next) anim.current.fadeOut(blend);
+  anim.current = next;
+  anim.desired = name;
+}
+
+async function loadSoldierModel() {
+  try {
+    const gltf = await new GLTFLoader().loadAsync('./models/soldier.glb');
+    soldierScene = gltf.scene;
+    soldierClips = {};
+    for (const clip of gltf.animations) soldierClips[clip.name] = clip;
+    console.info('Arena Ledger: soldier model loaded with', Object.keys(soldierClips).length, 'clips');
+  } catch (err) {
+    console.warn('Arena Ledger: soldier model unavailable, using procedural bodies.', err);
+  }
 }
 
 function colorFromId(id) {
@@ -452,6 +511,7 @@ function explode(point, weapon) {
 
 function applyHit(ent, damage, weapon, point) {
   ent.hp -= damage;
+  if (ent.hp > 0) playClip(ent, 'hit');
   state.hitMarker = 1;
   spawnImpact(point || ent.group.position.clone().setY(1.2), weapon.color);
   if (ent.kind === 'remote' && state.netReady) {
@@ -525,7 +585,8 @@ function showRewardToast(text) {
 function registerKill(ent, weapon) {
   ent.dead = true;
   ent.respawnAt = performance.now() + 2600;
-  ent.group.visible = false;
+  playClip(ent, 'death');
+  ent.hideAt = performance.now() + 520;
 
   state.kills++;
   state.xp += XP_PER_KILL;
@@ -614,6 +675,7 @@ function updatePlayer(dt, now) {
 function updateBots(dt, now) {
   for (const bot of state.bots) {
     if (bot.dead) {
+      if (bot.hideAt && now >= bot.hideAt) { bot.group.visible = false; bot.hideAt = 0; }
       if (now >= bot.respawnAt) {
         bot.dead = false;
         bot.hp = bot.maxHp;
@@ -625,6 +687,7 @@ function updateBots(dt, now) {
     }
 
     const pos = bot.group.position;
+    const prevX = pos.x, prevZ = pos.z;
     const dxw = bot.waypoint.x - pos.x;
     const dzw = bot.waypoint.z - pos.z;
     const distW = Math.hypot(dxw, dzw);
@@ -639,11 +702,14 @@ function updateBots(dt, now) {
       bot.group.rotation.y = Math.atan2(-dxw, -dzw);
     }
     pos.y = Math.sin(now * 0.004 + bot.speed) * 0.025;
+    const moved = Math.abs(pos.x - prevX) + Math.abs(pos.z - prevZ) > 0.001;
+    playClip(bot, moved ? 'run' : 'idle', true);
 
     const toPlayer = camera.position.clone().sub(pos.clone().setY(1.2));
     if (distW > 0 && toPlayer.length() < 27 && now >= bot.nextShot &&
         hasLineOfSight(pos.clone().setY(1.25), camera.position)) {
       bot.nextShot = now + 2600 + Math.random() * 2200;
+      playClip(bot, 'shoot');
       spawnTracer(pos.clone().setY(1.25), camera.position.clone(), colorFromId(bot.id));
       state.damageFlash = Math.min(1, state.damageFlash + 0.45);
       state.hp = Math.max(0, state.hp - (5 + Math.floor(Math.random() * 6)));
@@ -663,9 +729,12 @@ function syncRemotes(dt, now) {
       scene.add(remote.group);
       state.remotes.set(s.id, remote);
     }
+    const prevRemoteX = remote.group.position.x, prevRemoteZ = remote.group.position.z;
     if (Array.isArray(s.pos) && s.pos.length >= 3) {
       remote.group.position.lerp(new THREE.Vector3(s.pos[0], s.pos[1] - EYE, s.pos[2]), Math.min(1, dt * 12));
     }
+    const remoteMoved = Math.abs(remote.group.position.x - prevRemoteX) + Math.abs(remote.group.position.z - prevRemoteZ) > 0.002;
+    playClip(remote, remoteMoved ? 'run' : 'idle', true);
     if (Array.isArray(s.rot) && s.rot.length >= 1) {
       let delta = s.rot[0] - remote.group.rotation.y;
       while (delta > Math.PI) delta -= Math.PI * 2;
@@ -674,6 +743,7 @@ function syncRemotes(dt, now) {
     }
     if (s.shooting && now > remote.nextTracer) {
       remote.nextTracer = now + 190;
+      playClip(remote, 'shoot');
       spawnTracer(remote.group.position.clone().setY(1.25), camera.position.clone(), colorFromId(s.id));
     }
     if (remote.dead && now >= remote.respawnAt) {
@@ -926,6 +996,9 @@ function frame(now) {
     updateBots(dt, now);
     syncRemotes(dt, now);
     updateEffects(dt);
+    for (const ent of [...state.bots, ...state.remotes.values()]) {
+      if (ent.anim) ent.anim.mixer.update(dt);
+    }
     state.world.update(dt, now / 1000);
     broadcastState(now);
   }
@@ -954,8 +1027,9 @@ $('callsign').value = state.callsign;
 renderMapCards();
 renderCharacterCards();
 renderWeaponCards();
+loadSoldierModel();
 detectWallet();
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, loadSoldierModel, playClip };
 requestAnimationFrame(frame);
