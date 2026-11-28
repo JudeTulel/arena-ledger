@@ -27,6 +27,7 @@ export class WorldBuilder {
     this.playerSpawns = opts.playerSpawns || [new THREE.Vector3(0, 0, 8)];
     this.botSpawns = opts.botSpawns || [];
     this.bounds = opts.bounds || { minX: -30, maxX: 30, minZ: -30, maxZ: 30 };
+    this.groundHeight = Number.isFinite(opts.groundHeight) ? opts.groundHeight : 0;
 
     scene.background = new THREE.Color(opts.sky ?? 0x0b1018);
     scene.fog = opts.fogColor

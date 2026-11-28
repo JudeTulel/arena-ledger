@@ -83,6 +83,7 @@ const state = {
 let viewModel = null;
 let soldierScene = null;
 let soldierClips = {};
+let soldierRunSpeed = 3.0;
 let muzzleFlash = null;
 let muzzleLight = null;
 let toastTimer = 0;
@@ -279,7 +280,14 @@ function createAvatar(name, color, kind, id, hp) {
     const mixer = new THREE.AnimationMixer(model);
     const actions = {};
     for (const [name, clip] of Object.entries(soldierClips)) actions[name] = mixer.clipAction(clip);
-    entity.anim = { mixer, actions, current: null, desired: null };
+    entity.anim = { mixer, actions, current: null, desired: null, action: null };
+    mixer.addEventListener('finished', ({ action: finished }) => {
+      if (entity.anim.current !== finished || !entity.anim.action) return;
+      finished.fadeOut(0.12);
+      entity.anim.current = null;
+      entity.anim.desired = null;
+      entity.anim.action = null;
+    });
     entity.procMeshes.forEach(m => { m.visible = false; });
     playClip(entity, 'idle', true, 0);
   }
@@ -292,22 +300,55 @@ function playClip(ent, name, loop = false, blend = 0.18) {
   const next = anim.actions[name];
   if (anim.desired === name && loop) return;
   if (next === anim.current && !loop) return;
+  next.reset();
   next.enabled = true;
   next.setLoop(loop ? THREE.LoopRepeat : THREE.LoopOnce, loop ? Infinity : 1);
   next.clampWhenFinished = !loop;
-  if (!loop) next.reset();
+  next.timeScale = 1;
   next.fadeIn(blend).play();
   if (anim.current && anim.current !== next) anim.current.fadeOut(blend);
   anim.current = next;
   anim.desired = name;
+  anim.action = loop ? null : name;
+}
+
+function updateLocomotion(ent, speed) {
+  const anim = ent && ent.anim;
+  if (!anim || anim.action) return;
+  const moving = speed > 0.1;
+  const name = moving ? (anim.actions.run ? 'run' : (anim.actions.walk ? 'walk' : 'idle')) : 'idle';
+  playClip(ent, name, true, 0.16);
+  const action = anim.actions[name];
+  if (action && moving) {
+    action.timeScale = THREE.MathUtils.clamp(speed / Math.max(0.1, soldierRunSpeed), 0.55, 2.25);
+  }
 }
 
 async function loadSoldierModel() {
   try {
     const gltf = await new GLTFLoader().loadAsync('./models/soldier.glb?v=2');
     soldierScene = gltf.scene;
+    const bounds = new THREE.Box3().setFromObject(soldierScene);
+    const height = bounds.max.y - bounds.min.y;
+    const runClip = gltf.animations.find(clip => clip.name.toLowerCase() === 'run');
+    const rootTrack = runClip?.tracks.find(track => /Hips\.position$/i.test(track.name));
+    if (rootTrack && height > 0 && runClip.duration > 0) {
+      const size = rootTrack.getValueSize();
+      const last = rootTrack.values.length - size;
+      const distance = Math.hypot(
+        rootTrack.values[last] - rootTrack.values[0],
+        rootTrack.values[last + 1] - rootTrack.values[1],
+        rootTrack.values[last + 2] - rootTrack.values[2]
+      );
+      soldierRunSpeed = Math.max(0.1, distance / runClip.duration * 1.9 / height);
+    }
     soldierClips = {};
-    for (const clip of gltf.animations) soldierClips[clip.name] = clip;
+    for (const clip of gltf.animations) {
+      const inPlace = clip.clone();
+      // The GLB's Hips.position tracks contain baked forward travel; gameplay owns root motion.
+      inPlace.tracks = inPlace.tracks.filter(track => !/Hips\.position$/i.test(track.name));
+      soldierClips[clip.name.toLowerCase()] = inPlace;
+    }
     console.info('Arena Ledger: soldier model loaded with', Object.keys(soldierClips).length, 'clips');
   } catch (err) {
     console.warn('Arena Ledger: soldier model unavailable, using procedural bodies.', err);
@@ -339,9 +380,10 @@ function resetPlayer() {
   state.dead = false;
   state.velY = 0;
   state.grounded = true;
+  const groundY = state.world.groundHeight ?? 0;
   const spawns = state.world.playerSpawns;
   const sp = spawns[Math.floor(Math.random() * spawns.length)];
-  state.pos.set(sp.x, EYE, sp.z);
+  state.pos.set(sp.x, groundY + EYE, sp.z);
   state.yaw = Math.atan2(sp.x, sp.z); // face the middle of the arena
   state.pitch = 0;
   state.ammo = weaponById(state.weaponId).magazine;
@@ -359,6 +401,7 @@ function spawnBots(count) {
     const bot = createAvatar(names[i % names.length], colorFromId(names[i]), 'bot', `bot-${i}`, 100);
     bot.group.position.copy(spot);
     bot.spawn = spot.clone();
+    bot.group.position.y = bot.spawn.y = state.world.groundHeight ?? 0;
     bot.waypoint = spots[(i + 2) % spots.length].clone();
     bot.speed = 2.5 + i * 0.28;
     bot.nextShot = performance.now() + 1800 + i * 450;
@@ -635,6 +678,7 @@ function updatePlayer(dt, now) {
   }
 
   const char = characterById(state.charId);
+  const groundY = state.world.groundHeight ?? 0;
   const forwardInput = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
   const strafeInput = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
   const speed = char.speed * (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1.18 : 1);
@@ -652,7 +696,7 @@ function updatePlayer(dt, now) {
   if (keys.has('Space') && state.grounded) { state.velY = 5.2; state.grounded = false; }
   state.velY -= 15 * dt;
   let feet = state.pos.y - EYE + state.velY * dt;
-  if (feet <= 0) { feet = 0; state.velY = 0; state.grounded = true; }
+  if (feet <= groundY) { feet = groundY; state.velY = 0; state.grounded = true; }
   state.pos.y = feet + EYE;
 
   camera.position.copy(state.pos);
@@ -688,6 +732,8 @@ function updateBots(dt, now) {
     }
 
     const pos = bot.group.position;
+    const groundY = state.world.groundHeight ?? 0;
+    pos.y = groundY;
     const prevX = pos.x, prevZ = pos.z;
     const dxw = bot.waypoint.x - pos.x;
     const dzw = bot.waypoint.z - pos.z;
@@ -698,13 +744,12 @@ function updateBots(dt, now) {
     } else {
       const nx = pos.x + (dxw / distW) * bot.speed * dt;
       const nz = pos.z + (dzw / distW) * bot.speed * dt;
-      if (!state.world.blocked(nx, pos.z, 0, 0.45, 1.8)) pos.x = nx;
-      if (!state.world.blocked(pos.x, nz, 0, 0.45, 1.8)) pos.z = nz;
+      if (!state.world.blocked(nx, pos.z, groundY, 0.45, 1.8)) pos.x = nx;
+      if (!state.world.blocked(pos.x, nz, groundY, 0.45, 1.8)) pos.z = nz;
       bot.group.rotation.y = Math.atan2(-dxw, -dzw);
     }
-    pos.y = Math.sin(now * 0.004 + bot.speed) * 0.025;
-    const moved = Math.abs(pos.x - prevX) + Math.abs(pos.z - prevZ) > 0.001;
-    playClip(bot, moved ? 'run' : 'idle', true);
+    const horizontalSpeed = Math.hypot(pos.x - prevX, pos.z - prevZ) / Math.max(dt, 0.001);
+    updateLocomotion(bot, horizontalSpeed);
 
     const toPlayer = camera.position.clone().sub(pos.clone().setY(1.2));
     if (distW > 0 && toPlayer.length() < 27 && now >= bot.nextShot &&
@@ -732,10 +777,14 @@ function syncRemotes(dt, now) {
     }
     const prevRemoteX = remote.group.position.x, prevRemoteZ = remote.group.position.z;
     if (Array.isArray(s.pos) && s.pos.length >= 3) {
-      remote.group.position.lerp(new THREE.Vector3(s.pos[0], s.pos[1] - EYE, s.pos[2]), Math.min(1, dt * 12));
+      const groundY = state.world.groundHeight ?? 0;
+      remote.group.position.lerp(
+        new THREE.Vector3(s.pos[0], Math.max(groundY, s.pos[1] - EYE), s.pos[2]),
+        Math.min(1, dt * 12)
+      );
     }
-    const remoteMoved = Math.abs(remote.group.position.x - prevRemoteX) + Math.abs(remote.group.position.z - prevRemoteZ) > 0.002;
-    playClip(remote, remoteMoved ? 'run' : 'idle', true);
+    const remoteSpeed = Math.hypot(remote.group.position.x - prevRemoteX, remote.group.position.z - prevRemoteZ) / Math.max(dt, 0.001);
+    updateLocomotion(remote, remoteSpeed);
     if (Array.isArray(s.rot) && s.rot.length >= 1) {
       let delta = s.rot[0] - remote.group.rotation.y;
       while (delta > Math.PI) delta -= Math.PI * 2;

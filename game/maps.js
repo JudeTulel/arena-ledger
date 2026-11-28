@@ -224,6 +224,7 @@ function buildJungle(scene) {
 function buildAtoll(scene) {
   const b = new WorldBuilder(scene, {
     sky: 0x8acbe8,
+    groundHeight: 0.02,
     fogColor: 0xbcdde4,
     fogDensity: 0.0058,
     hemiSky: 0xe8f7ff,
