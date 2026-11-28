@@ -270,6 +270,7 @@ function createAvatar(name, color, kind, id, hp) {
     });
     const box = new THREE.Box3().setFromObject(model);
     const height = box.max.y - box.min.y;
+    model.userData.normHeight = height;
     if (height > 0) model.scale.setScalar(1.9 / height);
     const scaled = new THREE.Box3().setFromObject(model);
     model.position.y -= scaled.min.y;
@@ -303,7 +304,7 @@ function playClip(ent, name, loop = false, blend = 0.18) {
 
 async function loadSoldierModel() {
   try {
-    const gltf = await new GLTFLoader().loadAsync('./models/soldier.glb');
+    const gltf = await new GLTFLoader().loadAsync('./models/soldier.glb?v=2');
     soldierScene = gltf.scene;
     soldierClips = {};
     for (const clip of gltf.animations) soldierClips[clip.name] = clip;
