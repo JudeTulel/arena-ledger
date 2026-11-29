@@ -1,23 +1,17 @@
-# Demo walkthrough
+# Arena Ledger — quick start
 
-A narrated 31-second demo is at [`game/demo.mp4`](demo.mp4).
+The narrated 31-second walkthrough is at [`demo.mp4`](demo.mp4).
 
-## Play loop
+## Play
 
-1. Open the game at https://judetulel.github.io/arena-ledger/
-2. Pick one of three battlegrounds:
-   - **The Foundry** — indoor close-quarters rooms, corridors and crates.
-   - **Verdant Ruins** — jungle foliage, ruins and heavy fog.
-   - **Sunken Atoll** — open desert-island sightlines with water and palms.
-3. Pick an operative: Scout (80 HP, fast), Marine (100 HP, balanced) or Heavy (150 HP, slow).
-4. Pick a weapon. Level 1 unlocks Pistol and SMG; level 2 adds Rifle and Shotgun; level 3 adds Sniper and Launcher.
-5. Click **Enter Match**. With the Adena extension installed the game connects the wallet and calls the realm's `Enter` function — a 2-token entry fee. Without Adena it runs in local demo mode with bots and simulated rewards.
-6. Fight with WASD, mouse aim, click to fire, R to reload and 1–6 to swap weapons.
-7. Every takedown shows a **+1.2** reward toast. During boosted windows (06:00, 12:00 and 18:00 UTC) the bounty doubles to 2.4, paid from the community pool.
-8. Kills grant XP. Levels 2 and 3 unlock the heavier weapons.
+1. Open the game at https://judetulel.github.io/arena-ledger/.
+2. Choose a battlefield, operative and weapon. The starter loadout is rifle-first; no pistols are included.
+3. Enter a callsign and choose **Join Game** to connect to the shared PeerJS room. Matches launch when at least five compatible players are visible. Use **Practice vs Bots** to play immediately without waiting.
+4. Move with WASD, jump with Space, slide with Shift, dash with E, aim with the mouse, fire with left click, reload with R and switch weapons with 1–6.
+5. Kills grant XP and +1.2 local demo tokens. A death removes 1.2 local demo tokens. The game auto-respawns after the short timer only when the token balance was at least 2.0 at the moment of death. If it was lower, use the game-only top-up to reach 2.0, then choose **Respawn Now**, or return to the lobby.
 
-## Chain state
+Demo tokens and top-ups are saved locally in this browser and are not wallet assets or purchases. Arena Ledger has no wallet connection, payment, token transfer or contract call in the game client.
 
-The realm path is `gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/arena` (onyx-1 testnet). The entry split is 1.2 tokens escrowed as the kill bounty and 0.8 tokens to the community pool. `ReportKill` emits a `Kill` event with the payout amount, and `Claim` moves pending earnings into the player's balance.
+## Multiplayer limitation
 
-Deployment is pending an approver: onyx currently stores new packages in an inert state until an address in `PkgApprovers` sends `MsgEnablePackage`. The contracts lint and test clean locally against gno v1.8.0-rc.1; they are ready to activate as soon as approvals resume.
+GitHub Pages serves static files only. The current lightweight queue uses PeerJS with a player browser relaying each room; it is suitable for a casual prototype, but it is not authoritative matchmaking. Queue visibility and match start depend on connected clients and the host tab remaining reachable. Competitive or prize-bearing play would need a dedicated authoritative game server.

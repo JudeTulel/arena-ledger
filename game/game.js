@@ -1,14 +1,18 @@
 // ARENA LEDGER — self-contained three.js first-person shooter client.
-// Optional globals: window.ArenaNet and window.ArenaWallet (loaded via <script> tags).
+// Optional global: window.ArenaNet (loaded via <script> tags).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
+import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { MAPS, getMap } from './maps.js';
 import { findWalkablePath } from './navigation.js';
+import { MIN_QUEUE_PLAYERS, QUEUE_PROTOCOL, canStartMatch, countQueuePlayers, roomHostMap } from './queue.js';
 import {
-  CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD, MATCH_PKG_PATH,
+  CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD,
   levelForXp, levelProgress, characterById, weaponById, cssColor
 } from './weapons.js';
+import { applyTokenDelta, canAutoRespawn, TOKEN_LOSS_PER_DEATH, AUTO_RESPAWN_MINIMUM, tokensNeededToRespawn } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
 const EYE = 1.62;
@@ -22,6 +26,18 @@ const myId = 'PL-' + Math.random().toString(36).slice(2, 8).toUpperCase();
 const keys = new Set();
 const raycaster = new THREE.Raycaster();
 const clock = { last: performance.now() };
+const TOKEN_STORAGE_KEY = 'arena-ledger.demo-tokens.v1';
+function loadDemoTokens() {
+  try {
+    const raw = localStorage.getItem(TOKEN_STORAGE_KEY);
+    if (raw === null) return 5;
+    const saved = Number(raw);
+    return Number.isFinite(saved) ? Math.round(saved * 10) / 10 : 5;
+  } catch (err) { return 5; }
+}
+function saveDemoTokens() {
+  try { localStorage.setItem(TOKEN_STORAGE_KEY, state.tokens.toFixed(1)); } catch (err) { /* local persistence is optional */ }
+}
 
 /* ------------------------------- renderer -------------------------------- */
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -53,7 +69,7 @@ const state = {
   started: false,
   mapId: MAPS[0].id,
   charId: 'marine',
-  weaponId: 'pistol',
+  weaponId: 'carbine',
   callsign: 'PILOT-' + Math.random().toString(36).slice(2, 6).toUpperCase(),
   level: 1,
   xp: 0,
@@ -78,11 +94,19 @@ const state = {
   velY: 0,
   grounded: true,
   dead: false,
+  autoRespawn: false,
+  lastHitBy: null,
   respawnAt: 0,
   world: null,
   matchId: '',
   roomId: 'arena-demo',
   netReady: false,
+  queueing: false,
+  onlineMatch: false,
+  queueLastBroadcast: 0,
+  queueGeneration: 0,
+  netUnsubState: null,
+  netUnsubHit: null,
   remoteStates: [],
   remotes: new Map(),
   bots: [],
@@ -92,10 +116,12 @@ const state = {
   recoil: 0,
   muzzle: 0,
   lastBroadcast: 0,
-  walletConnected: false
+  tokens: loadDemoTokens()
 };
 
 let viewModel = null;
+const activeAvatars = new Set();
+const weaponModelCache = new Map();
 let soldierScene = null;
 let soldierClips = {};
 let soldierRunSpeed = 3.0;
@@ -162,81 +188,97 @@ function renderWeaponCards() {
   });
 }
 
-function setWalletStatus(text, cls = '') {
-  const el = $('wallet-status');
-  el.textContent = text;
-  el.className = 'wallet-status' + (cls ? ' ' + cls : '');
-}
-
-function refreshWalletStatus() {
-  const w = window.ArenaWallet;
-  if (!w || typeof w.status !== 'function' || !w.address()) return;
-  w.status().then(s => {
-    if (!s.address) return;
-    const short = s.address.slice(0, 8) + '…' + s.address.slice(-5);
-    setWalletStatus(short + ' · ' + s.balanceText + ' TOKENS · ' + s.pendingText + ' PENDING', 'ready');
-  }).catch(() => {});
-}
-
-function wireWalletActions() {
-  const w = window.ArenaWallet;
-  const faucetBtn = $('faucet-btn'), claimBtn = $('claim-btn');
-  if (!w || !faucetBtn || !claimBtn || faucetBtn.dataset.wired) return;
-  faucetBtn.dataset.wired = '1';
-  const buyBtn = $('buy-btn'), withdrawBtn = $('withdraw-btn');
-  const buttons = [buyBtn, faucetBtn, claimBtn, withdrawBtn].filter(Boolean);
-  const run = (fn, label, arg) => {
-    if (typeof w[fn] !== 'function') return;
-    buttons.forEach(b => { b.disabled = true; });
-    Promise.resolve(arg === undefined ? w[fn]() : w[fn](arg)).then(r => {
-      const failed = r && r.ok === false;
-      addFeed(failed ? label + ' FAILED · ' + (r.error || '') : label + ' CONFIRMED', failed ? 'danger' : 'gold');
-      refreshWalletStatus();
-    }).catch(() => addFeed(label + ' FAILED', 'danger'))
-      .then(() => { buttons.forEach(b => { b.disabled = false; }); });
-  };
-  if (buyBtn) buyBtn.addEventListener('click', () => run('buy', 'BUY', 0.002));
-  faucetBtn.addEventListener('click', () => run('faucet', 'FAUCET'));
-  claimBtn.addEventListener('click', () => run('claim', 'CLAIM'));
-  if (withdrawBtn) {
-    withdrawBtn.addEventListener('click', () => {
-      Promise.resolve(typeof w.pending === 'function' ? w.pending() : 0)
-        .then(p => run('withdraw', 'WITHDRAW', p));
-    });
-  }
-  if (typeof w.onReward === 'function') {
-    w.onReward(payload => {
-      if (payload && payload.amountText && Number(payload.amountText) > 0) {
-        showRewardToast('+' + payload.amountText);
-        addFeed('BOUNTY RECEIVED · +' + payload.amountText + ' TOKENS', 'gold');
-      }
-      refreshWalletStatus();
-    });
-  }
-}
-
-function detectWallet() {
-  const hasAdena = typeof window.adena !== 'undefined' && window.adena;
-  const hasBridge = typeof window.ArenaWallet !== 'undefined' && window.ArenaWallet;
-  if (hasBridge && hasAdena) {
-    setWalletStatus('ADENA DETECTED · CLICK ENTER MATCH TO CONNECT', 'ready');
-    wireWalletActions();
-  } else {
-    setWalletStatus('ADENA NOT INSTALLED · DEMO MODE (REWARDS SIMULATED)', 'error');
-    const entryLabel = $('play-btn')?.querySelector('small');
-    if (entryLabel) entryLabel.textContent = 'FREE DEMO';
-    ['buy-btn', 'faucet-btn', 'claim-btn', 'withdraw-btn'].forEach(id => {
-      const b = $(id);
-      if (b) b.disabled = true;
-    });
-  }
-}
-
 /* -------------------------------- avatars --------------------------------- */
-function createAvatar(name, color, kind, id, hp) {
+function createProceduralWeapon(id) {
+  const w = weaponById(id);
+  const group = new THREE.Group();
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x252d31, roughness: 0.48, metalness: 0.55 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: w.color, emissive: w.color, emissiveIntensity: 0.22, roughness: 0.42 });
+  group.add(new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.15, 0.48), bodyMat));
+  const tube = new THREE.Mesh(new THREE.CylinderGeometry(id === 'launcher' ? 0.095 : 0.035, id === 'launcher' ? 0.095 : 0.04, id === 'launcher' ? 0.88 : 0.57, 10), bodyMat);
+  tube.rotation.x = Math.PI / 2;
+  tube.position.z = -0.43;
+  group.add(tube);
+  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.2, 0.13), bodyMat);
+  grip.position.set(0, -0.16, 0.12);
+  grip.rotation.x = -0.2;
+  group.add(grip);
+  const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.025, 0.29), accentMat);
+  rail.position.set(0, 0.09, -0.05);
+  group.add(rail);
+  return group;
+}
+
+function createWeaponAssembly(id) {
+  const weapon = weaponById(id);
+  const source = weapon.modelAsset && weaponModelCache.get(weapon.modelAsset);
+  if (!source) return createProceduralWeapon(id);
+  const assembly = new THREE.Group();
+  const mount = new THREE.Group();
+  mount.rotation.y = Math.PI / 2; // Quaternius props point down +X; character forward is -Z.
+  const model = source.clone(true);
+  model.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.userData.sharedGeometry = true;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+    if (Array.isArray(obj.material)) obj.material = obj.material.map((mat) => mat.clone());
+    else if (obj.material) obj.material = obj.material.clone();
+  });
+  const bounds = new THREE.Box3().setFromObject(model);
+  const size = bounds.getSize(new THREE.Vector3());
+  if (size.x > 0) {
+    const scale = (weapon.visualLength || 0.95) / size.x;
+    const gripX = bounds.min.x + size.x * (weapon.gripX ?? 0.3);
+    const gripY = bounds.min.y + size.y * (weapon.gripY ?? 0.35);
+    const gripZ = (bounds.min.z + bounds.max.z) * 0.5;
+    model.scale.setScalar(scale);
+    model.position.set(-gripX * scale, -gripY * scale, -gripZ * scale);
+  }
+  mount.add(model);
+  assembly.add(mount);
+  return assembly;
+}
+
+function attachAvatarWeapon(entity) {
+  if (!entity.weaponMount) return;
+  while (entity.weaponMount.children.length) {
+    const child = entity.weaponMount.children[0];
+    entity.weaponMount.remove(child);
+    disposeObject(child);
+  }
+  entity.weaponMount.add(createWeaponAssembly(entity.weaponId));
+}
+
+async function loadWeaponModels() {
+  const basePath = new URL('./models/quaternius/', import.meta.url).href;
+  const jobs = WEAPONS.filter((weapon) => weapon.modelAsset).map(async (weapon) => {
+    if (weaponModelCache.has(weapon.modelAsset)) return;
+    try {
+      const materials = await new MTLLoader().setPath(basePath).loadAsync(`${weapon.modelAsset}.mtl`);
+      materials.preload();
+      const object = await new OBJLoader().setMaterials(materials).setPath(basePath).loadAsync(`${weapon.modelAsset}.obj`);
+      object.traverse((obj) => {
+        if (!obj.isMesh) return;
+        const meshMaterials = Array.isArray(obj.material) ? obj.material : [obj.material];
+        meshMaterials.forEach((material) => {
+          if (material.color) material.color.multiplyScalar(12);
+        });
+      });
+      weaponModelCache.set(weapon.modelAsset, object);
+    } catch (err) {
+      console.warn(`Arena Ledger: ${weapon.modelAsset} could not load; using the fallback model.`, err);
+    }
+  });
+  await Promise.all(jobs);
+  activeAvatars.forEach(attachAvatarWeapon);
+  if (state.started) buildViewModel();
+}
+
+function createAvatar(name, color, kind, id, hp, weaponId = state.weaponId) {
   const group = new THREE.Group();
   const entity = {
-    kind, id, name, hp, maxHp: hp, dead: false, respawnAt: 0, group,
+    kind, id, name, hp, maxHp: hp, dead: false, respawnAt: 0, group, weaponId, weaponMount: null,
     nextTracer: 0, nextShot: 0
   };
   group.userData.entity = entity;
@@ -294,6 +336,15 @@ function createAvatar(name, color, kind, id, hp) {
     model.position.y -= scaled.min.y;
     group.add(model);
 
+    const hand = model.getObjectByName('mixamorig:RightHand')
+      || model.getObjectByName('mixamorigRightHand')
+      || model.getObjectByName('RightHand');
+    if (hand) {
+      entity.weaponMount = new THREE.Group();
+      entity.weaponMount.name = 'held-weapon-mount';
+      hand.add(entity.weaponMount);
+      attachAvatarWeapon(entity);
+    }
     const mixer = new THREE.AnimationMixer(model);
     const actions = {};
     for (const [name, clip] of Object.entries(soldierClips)) actions[name] = mixer.clipAction(clip);
@@ -308,6 +359,7 @@ function createAvatar(name, color, kind, id, hp) {
     entity.procMeshes.forEach(m => { m.visible = false; });
     playClip(entity, 'idle', true, 0);
   }
+  activeAvatars.add(entity);
   return entity;
 }
 
@@ -381,7 +433,7 @@ function colorFromId(id) {
 
 function disposeObject(obj) {
   obj.traverse((o) => {
-    if (o.geometry) o.geometry.dispose();
+    if (o.geometry && !o.userData.sharedGeometry) o.geometry.dispose();
     if (o.material) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       mats.forEach((m) => m.dispose());
@@ -395,6 +447,9 @@ function resetPlayer() {
   state.maxHp = char.hp;
   state.hp = char.hp;
   state.dead = false;
+  state.autoRespawn = false;
+  state.respawnAt = 0;
+  state.lastHitBy = null;
   state.velY = 0;
   state.grounded = true;
   state.eyeHeight = EYE;
@@ -443,7 +498,8 @@ function spawnBots(count) {
   const names = ['ROOK', 'VIPER', 'GHOST', 'ECHO', 'ONYX'];
   for (let i = 0; i < count; i++) {
     const spot = spots[i % spots.length];
-    const bot = createAvatar(names[i % names.length], colorFromId(names[i]), 'bot', `bot-${i}`, 100);
+    const botWeapons = WEAPONS.filter((weapon) => weapon.modelAsset).map((weapon) => weapon.id);
+    const bot = createAvatar(names[i % names.length], colorFromId(names[i]), 'bot', `bot-${i}`, 100, botWeapons[i % botWeapons.length] || 'carbine');
     bot.group.position.copy(spot);
     bot.spawn = spot.clone();
     bot.group.position.y = bot.spawn.y = state.world.groundHeight ?? 0;
@@ -461,13 +517,13 @@ function spawnBots(count) {
 
 function setupWorld(mapId) {
   if (state.world) state.world.dispose();
-  state.bots.forEach((bot) => { scene.remove(bot.group); disposeObject(bot.group); });
+  state.bots.forEach((bot) => { activeAvatars.delete(bot); scene.remove(bot.group); disposeObject(bot.group); });
   state.bots.length = 0;
-  state.remotes.forEach((r) => { scene.remove(r.group); disposeObject(r.group); });
+  state.remotes.forEach((r) => { activeAvatars.delete(r); scene.remove(r.group); disposeObject(r.group); });
   state.remotes.clear();
   state.world = getMap(mapId).build(scene);
   resetPlayer();
-  spawnBots(4);
+  spawnBots(state.onlineMatch ? 0 : 4);
   $('hud-map').textContent = getMap(mapId).name;
 }
 
@@ -476,51 +532,18 @@ function buildViewModel() {
   if (viewModel) { viewScene.remove(viewModel); disposeObject(viewModel); }
   const w = weaponById(state.weaponId);
   viewModel = new THREE.Group();
-
-  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x202a35, roughness: 0.42, metalness: 0.65 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: w.color, emissive: w.color, emissiveIntensity: 0.45, roughness: 0.4 });
-
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.16, 0.52), bodyMat);
-  viewModel.add(body);
-
-  const long = w.id === 'sniper' || w.id === 'launcher' || w.id === 'shotgun';
-  const barrel = new THREE.Mesh(
-    new THREE.CylinderGeometry(w.id === 'launcher' ? 0.085 : 0.038, w.id === 'launcher' ? 0.09 : 0.045, long ? 0.72 : 0.46, 10),
-    bodyMat
-  );
-  barrel.rotation.x = Math.PI / 2;
-  barrel.position.set(0, 0.015, long ? -0.58 : -0.44);
-  viewModel.add(barrel);
-
-  const grip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.22, 0.13), bodyMat);
-  grip.position.set(0, -0.18, 0.12);
-  grip.rotation.x = -0.22;
-  viewModel.add(grip);
-
-  const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.03, 0.34), accentMat);
-  strip.position.set(0, 0.095, -0.06);
-  viewModel.add(strip);
-
-  if (w.id === 'launcher') {
-    const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.34, 10), accentMat);
-    tube.rotation.x = Math.PI / 2;
-    tube.position.set(0, 0, -0.28);
-    viewModel.add(tube);
-  }
-
+  viewModel.add(createWeaponAssembly(state.weaponId));
   muzzleFlash = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.14, 0),
+    new THREE.IcosahedronGeometry(0.13, 0),
     new THREE.MeshBasicMaterial({ color: 0xffe4a0, transparent: true, opacity: 0.95, depthWrite: false })
   );
-  muzzleFlash.position.set(0, 0.015, long ? -1.0 : -0.72);
+  muzzleFlash.position.set(0, 0.015, -(w.visualLength || 0.95) * 0.7);
   muzzleFlash.visible = false;
   viewModel.add(muzzleFlash);
-
-  muzzleLight = new THREE.PointLight(0xffd27a, 0, 3);
+  muzzleLight = new THREE.PointLight(0xffd27a, 0, 2.5);
   muzzleLight.position.copy(muzzleFlash.position);
   viewModel.add(muzzleLight);
-
-  viewModel.position.set(0.29, -0.25, -0.62);
+  viewModel.position.set(0.29, -0.25, -0.56);
   viewScene.add(viewModel);
 }
 
@@ -544,7 +567,7 @@ function startReload() {
 function avatarTargets() {
   const targets = [];
   for (const bot of state.bots) if (!bot.dead && bot.group.visible) targets.push(bot.group);
-  for (const remote of state.remotes.values()) if (!remote.dead && remote.group.visible) targets.push(remote.group);
+  for (const remote of state.remotes.values()) if (remote.inMatch && !remote.dead && remote.group.visible) targets.push(remote.group);
   return targets;
 }
 
@@ -587,7 +610,8 @@ function spawnExplosion(point, color) {
 
 function muzzleWorld() {
   camera.updateMatrixWorld();
-  return camera.localToWorld(new THREE.Vector3(0.24, -0.16, -0.45));
+  const w = weaponById(state.weaponId);
+  return camera.localToWorld(new THREE.Vector3(0.29, -0.24, -0.56 - (w.visualLength || 0.95) * 0.62));
 }
 
 function explode(point, weapon) {
@@ -603,8 +627,6 @@ function explode(point, weapon) {
 }
 
 function applyHit(ent, damage, weapon, point) {
-  ent.hp -= damage;
-  if (ent.hp > 0) playClip(ent, 'hit');
   state.hitMarker = 1;
   spawnImpact(point || ent.group.position.clone().setY(1.2), weapon.color);
   if (ent.kind === 'remote' && state.netReady) {
@@ -612,7 +634,10 @@ function applyHit(ent, damage, weapon, point) {
     if (net && typeof net.sendHit === 'function') {
       try { net.sendHit(ent.id, Math.round(damage), weapon.id); } catch (err) { /* network is optional */ }
     }
+    return; // the remote owner decides death and broadcasts it to the room
   }
+  ent.hp -= damage;
+  if (ent.hp > 0) playClip(ent, 'hit');
   if (ent.hp <= 0 && !ent.dead) registerKill(ent, weapon);
 }
 
@@ -667,7 +692,10 @@ function addFeed(text, cls = '') {
 
 function showRewardToast(text) {
   const el = $('reward-toast');
-  if (text) el.textContent = text;
+  if (text) {
+    const amount = el.querySelector('.reward-plus');
+    if (amount) amount.textContent = text;
+  }
   el.classList.remove('show');
   void el.offsetWidth; // restart the CSS animation
   el.classList.add('show');
@@ -690,18 +718,81 @@ function registerKill(ent, weapon) {
     renderWeaponCards();
   }
   addFeed(`YOU ▸ ${ent.name}  [${weapon.name}]`, 'gold');
-  if (!state.walletConnected) showRewardToast(); // wallet path uses the exact on-chain amount
+  state.tokens = applyTokenDelta(state.tokens, KILL_REWARD);
+  saveDemoTokens();
+  showRewardToast('+' + KILL_REWARD.toFixed(1));
+}
+
+function updateRespawnActions() {
+  const canManualRespawn = state.autoRespawn || state.tokens >= AUTO_RESPAWN_MINIMUM;
+  const topUpAmount = tokensNeededToRespawn(state.tokens);
+  const needsTopUp = !state.autoRespawn && topUpAmount > 0;
+  $('respawn-btn').disabled = !canManualRespawn;
+  $('respawn-btn').textContent = canManualRespawn ? 'RESPAWN NOW' : `NEED ${AUTO_RESPAWN_MINIMUM.toFixed(1)} TOKENS`;
+  $('topup-btn').classList.toggle('hidden', !needsTopUp);
+  $('topup-amount').textContent = topUpAmount.toFixed(1);
+  $('respawn-hint').textContent = needsTopUp
+    ? `ADD ${topUpAmount.toFixed(1)} LOCAL DEMO TOKENS TO RESPAWN`
+    : state.autoRespawn ? 'AUTO-RESPAWN IS ACTIVE' : 'BALANCE READY · MANUAL RESPAWN AVAILABLE';
+}
+
+function topUpForRespawn() {
+  if (!state.dead || state.autoRespawn) return;
+  const amount = tokensNeededToRespawn(state.tokens);
+  if (amount <= 0) return;
+  state.tokens = applyTokenDelta(state.tokens, amount);
+  saveDemoTokens();
+  $('hud-tokens').textContent = state.tokens.toFixed(1);
+  addFeed(`DEMO TOKENS TOPPED UP TO ${AUTO_RESPAWN_MINIMUM.toFixed(1)}`, 'gold');
+  showRewardToast('+' + amount.toFixed(1));
+  updateRespawnActions();
 }
 
 function killPlayer() {
   if (state.dead) return;
+  const balanceAtDeath = state.tokens;
+  state.tokens = applyTokenDelta(state.tokens, -TOKEN_LOSS_PER_DEATH);
+  saveDemoTokens();
   state.dead = true;
   state.hp = 0;
   state.shooting = false;
-  state.respawnAt = performance.now() + 2000;
-  $('respawn-count').textContent = '2';
+  if (document.pointerLockElement) document.exitPointerLock();
+  state.autoRespawn = canAutoRespawn(balanceAtDeath);
+  state.respawnAt = state.autoRespawn ? performance.now() + 2000 : 0;
+  $('respawn-title').textContent = 'DOWNED';
+  $('respawn-sub').innerHTML = state.autoRespawn
+    ? 'RESPAWNING IN <b id="respawn-count">2</b>…'
+    : `NO AUTO-RESPAWN · TOP UP TO ${AUTO_RESPAWN_MINIMUM.toFixed(1)}`;
   $('respawn-overlay').classList.remove('hidden');
-  addFeed('YOU WERE DOWNED', 'danger');
+  updateRespawnActions();
+  addFeed('YOU WERE DOWNED · −1.2 TOKENS', 'danger');
+  showRewardToast('−1.2');
+}
+
+function completeRespawn() {
+  if (!state.dead) return;
+  if (!state.autoRespawn && state.tokens < AUTO_RESPAWN_MINIMUM) return;
+  resetPlayer();
+  $('respawn-overlay').classList.add('hidden');
+  $('resume-overlay').classList.toggle('hidden', document.pointerLockElement === canvas);
+}
+
+function returnToLobby() {
+  if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
+  clearNetworkListeners();
+  state.netReady = false;
+  state.onlineMatch = false;
+  state.queueing = false;
+  state.autoRespawn = false;
+  state.started = false;
+  state.dead = false;
+  state.remoteStates = [];
+  if (document.pointerLockElement) document.exitPointerLock();
+  $('respawn-overlay').classList.add('hidden');
+  $('resume-overlay').classList.add('hidden');
+  $('hud').classList.add('hidden');
+  $('start-screen').classList.remove('hidden');
+  updateQueueUI(1);
 }
 
 /* ----------------------------- player movement ---------------------------- */
@@ -731,10 +822,10 @@ function startDash() {
 
 function updatePlayer(dt, now) {
   if (state.dead) {
-    $('respawn-count').textContent = String(Math.max(1, Math.ceil((state.respawnAt - now) / 1000)));
-    if (now >= state.respawnAt) {
-      resetPlayer();
-      $('respawn-overlay').classList.add('hidden');
+    if (state.autoRespawn) {
+      const count = $('respawn-count');
+      if (count) count.textContent = String(Math.max(1, Math.ceil((state.respawnAt - now) / 1000)));
+      if (now >= state.respawnAt) completeRespawn();
     }
     return;
   }
@@ -885,14 +976,37 @@ function syncRemotes(dt, now) {
   for (const s of state.remoteStates) {
     if (!s || !s.id || s.id === myId) continue;
     seen.add(s.id);
+    if (!s.inMatch || s.queueing) {
+      const waiting = state.remotes.get(s.id);
+      if (waiting) { waiting.inMatch = false; waiting.group.visible = false; }
+      continue;
+    }
     let remote = state.remotes.get(s.id);
     if (!remote) {
-      remote = createAvatar(String(s.name || 'RIVAL'), colorFromId(s.id), 'remote', s.id, 140);
+      remote = createAvatar(String(s.name || 'RIVAL'), colorFromId(s.id), 'remote', s.id, Number(s.maxHp) || 100, s.weapon || 'carbine');
       scene.add(remote.group);
       state.remotes.set(s.id, remote);
     }
+    remote.inMatch = true;
+    if (!remote.dead) remote.group.visible = true;
+    if (s.weapon && s.weapon !== remote.weaponId) { remote.weaponId = s.weapon; attachAvatarWeapon(remote); }
+    if (s.dead && !remote.dead) {
+      if (s.killerId === myId) registerKill(remote, weaponById(state.weaponId));
+      else {
+        remote.dead = true;
+        remote.hideAt = now + 520;
+        playClip(remote, 'death');
+      }
+    } else if (!s.dead && remote.dead) {
+      remote.dead = false;
+      remote.hp = remote.maxHp;
+      remote.group.visible = true;
+      remote.hideAt = 0;
+      playClip(remote, 'idle', true, 0.08);
+    }
+    if (remote.dead && remote.hideAt && now >= remote.hideAt) { remote.group.visible = false; remote.hideAt = 0; }
     const prevRemoteX = remote.group.position.x, prevRemoteZ = remote.group.position.z;
-    if (Array.isArray(s.pos) && s.pos.length >= 3) {
+    if (!remote.dead && Array.isArray(s.pos) && s.pos.length >= 3) {
       const groundY = state.world.groundHeight ?? 0;
       const crouching = !!s.crouching;
       remote.group.scale.y = crouching ? 0.78 : 1;
@@ -914,14 +1028,10 @@ function syncRemotes(dt, now) {
       playClip(remote, 'shoot');
       spawnTracer(remote.group.position.clone().setY(1.25), camera.position.clone(), colorFromId(s.id));
     }
-    if (remote.dead && now >= remote.respawnAt) {
-      remote.dead = false;
-      remote.hp = remote.maxHp;
-      remote.group.visible = true;
-    }
   }
   for (const [id, remote] of state.remotes) {
     if (!seen.has(id)) {
+      activeAvatars.delete(remote);
       scene.remove(remote.group);
       disposeObject(remote.group);
       state.remotes.delete(id);
@@ -962,6 +1072,7 @@ function updateHUD() {
     : `XP ${state.xp} / ${progress.next}`;
   $('xp-fill').style.width = (progress.value * 100).toFixed(1) + '%';
   $('hud-kills').textContent = String(state.kills);
+  $('hud-tokens').textContent = state.tokens.toFixed(1);
 
   $('hud-hp').textContent = String(Math.ceil(state.hp));
   $('hud-maxhp').textContent = '/ ' + state.maxHp;
@@ -979,9 +1090,9 @@ function updateHUD() {
   $('hitmarker').classList.toggle('on', state.hitMarker > 0);
 
   const netStatus = $('net-status');
-  netStatus.textContent = state.netReady
-    ? `NETWORK · ${state.remotes.size} RIVAL(S) · ${state.roomId}`
-    : 'LOCAL DEMO · BOTS ACTIVE';
+  netStatus.textContent = state.onlineMatch
+    ? `NETWORK · ${state.remotes.size + 1} PLAYER(S) · ${state.roomId}`
+    : 'PRACTICE · LOCAL BOTS';
   netStatus.classList.toggle('offline', !state.netReady);
 }
 
@@ -989,8 +1100,10 @@ function handleIncomingHit(hit) {
   try {
     const info = (hit && typeof hit === 'object') ? hit : {};
     const target = info.targetId ?? info.target ?? info.id;
+    if (!state.started || !state.onlineMatch || state.queueing || state.dead) return;
     if (target && target !== myId) return;
     const damage = Number(info.damage) || 8;
+    state.lastHitBy = info.fromId || info.sourceId || null;
     state.hp = Math.max(0, state.hp - damage);
     state.damageFlash = 1;
     const source = info.fromId || info.sourceId || info.source || info.weapon || 'RIVAL';
@@ -1001,106 +1114,153 @@ function handleIncomingHit(hit) {
 
 /* -------------------------------- networking ------------------------------ */
 function broadcastState(now) {
-  if (!state.netReady || now - state.lastBroadcast < 100) return;
+  if (!state.netReady || (!state.queueing && !state.started) || now - state.lastBroadcast < 100) return;
   const net = window.ArenaNet;
   if (!net || typeof net.broadcast !== 'function') return;
   state.lastBroadcast = now;
+  const status = typeof net.status === 'function' ? net.status() : {};
+  const pos = state.started ? [state.pos.x, state.pos.y, state.pos.z] : [0, EYE, 0];
   try {
     net.broadcast({
-      id: myId,
-      name: state.callsign,
-      pos: [+state.pos.x.toFixed(2), +state.pos.y.toFixed(2), +state.pos.z.toFixed(2)],
+      protocol: QUEUE_PROTOCOL, id: myId, name: state.callsign,
+      pos: pos.map((value) => +value.toFixed(2)),
       rot: [+state.yaw.toFixed(3), +state.pitch.toFixed(3)],
-      weapon: state.weaponId,
-      shooting: state.shooting,
-      crouching: state.crouching
+      weapon: state.weaponId, charId: state.charId, maxHp: state.maxHp, hp: state.hp,
+      dead: state.dead, killerId: state.lastHitBy, queueing: state.queueing, inMatch: state.onlineMatch && state.started,
+      roomHost: !!status.isHost, mapId: state.mapId, shooting: state.shooting, crouching: state.crouching
     });
-  } catch (err) { /* network is optional */ }
+  } catch (err) { /* networking is optional */ }
 }
 
-/* ---------------------------------- start --------------------------------- */
-async function startGame() {
+function updateQueueUI(count) {
+  const visibleCount = Math.min(MIN_QUEUE_PLAYERS, Math.max(1, count));
+  $('queue-count').textContent = String(visibleCount);
+  $('queue-fill').style.width = `${(visibleCount / MIN_QUEUE_PLAYERS) * 100}%`;
+  $('queue-room').textContent = `ROOM · ${state.roomId.toUpperCase()}`;
+  $('join-btn').innerHTML = state.queueing
+    ? '<span class="join-glyph">×</span> CANCEL SEARCH'
+    : '<span class="join-glyph">▶</span> JOIN GAME';
+  $('join-btn').disabled = false;
+  if (state.queueing) {
+    $('queue-status').textContent = `IN QUEUE · ${visibleCount} / ${MIN_QUEUE_PLAYERS}`;
+    $('queue-detail').textContent = `Waiting for ${Math.max(0, MIN_QUEUE_PLAYERS - visibleCount)} more compatible player(s).`;
+  } else {
+    $('queue-status').textContent = 'READY TO DEPLOY';
+    $('queue-detail').textContent = `Match launches when ${MIN_QUEUE_PLAYERS} players connect.`;
+  }
+}
+
+function refreshQueue() {
+  if (!state.queueing || !state.netReady) return;
+  const sharedMap = roomHostMap(state.remoteStates);
+  const net = window.ArenaNet;
+  const localIsHost = !!(net && typeof net.status === 'function' && net.status().isHost);
+  if (!localIsHost && sharedMap && sharedMap !== state.mapId) {
+    state.mapId = sharedMap;
+    renderMapCards();
+  }
+  const count = countQueuePlayers(state.remoteStates, myId);
+  updateQueueUI(count);
+  if (canStartMatch(count)) beginMatch(true);
+}
+
+function clearNetworkListeners() {
+  if (state.netUnsubState) state.netUnsubState();
+  if (state.netUnsubHit) state.netUnsubHit();
+  state.netUnsubState = null;
+  state.netUnsubHit = null;
+}
+
+function cancelQueue(message = 'QUEUE CANCELLED') {
+  state.queueGeneration++;
+  state.queueing = false;
+  state.onlineMatch = false;
+  state.netReady = false;
+  state.remoteStates = [];
+  clearNetworkListeners();
+  if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
+  updateQueueUI(1);
+  $('queue-status').textContent = message;
+  $('queue-detail').textContent = 'Choose Join Game to search again, or practice against bots.';
+}
+
+async function joinGame() {
+  if (state.queueing) { cancelQueue(); return; }
   if (state.started) return;
-  const btn = $('play-btn');
-  btn.disabled = true;
-  btn.textContent = 'DEPLOYING…';
-
-  // Request pointer lock inside the click gesture; the user can click again if blocked.
-  requestLock();
-
+  const net = window.ArenaNet;
+  if (!net || typeof net.join !== 'function') {
+    $('queue-status').textContent = 'NETWORK UNAVAILABLE';
+    $('queue-detail').textContent = 'PeerJS could not load. Use Practice vs Bots or try again later.';
+    return;
+  }
+  clearNetworkListeners();
+  state.queueGeneration++;
+  const generation = state.queueGeneration;
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
-  state.roomId = new URLSearchParams(location.search).get('room') || 'arena-demo';
-  state.matchId = 'arena-' + Date.now().toString(36);
+  state.roomId = new URLSearchParams(location.search).get('room') || 'arena-ledger-ffa';
   state.level = levelForXp(state.xp);
+  state.queueing = true;
+  state.onlineMatch = true;
+  state.netReady = false;
+  state.remoteStates = [];
+  state.lastBroadcast = 0;
+  state.queueLastBroadcast = 0;
+  $('queue-status').textContent = 'CONNECTING TO ROOM';
+  $('queue-detail').textContent = 'Searching for compatible players in the shared FFA room…';
+  updateQueueUI(1);
+  state.netUnsubState = typeof net.onState === 'function'
+    ? net.onState((players) => { state.remoteStates = Array.isArray(players) ? players : []; }) : null;
+  state.netUnsubHit = typeof net.onHit === 'function' ? net.onHit(handleIncomingHit) : null;
+  let timeoutId;
+  const timeout = new Promise((resolve) => { timeoutId = setTimeout(() => resolve(false), 15000); });
+  let joined = false;
+  try {
+    joined = await Promise.race([net.join(state.roomId, {
+      protocol: QUEUE_PROTOCOL, id: myId, name: state.callsign,
+      queueing: true, inMatch: false, mapId: state.mapId, weapon: state.weaponId,
+      charId: state.charId, maxHp: characterById(state.charId).hp
+    }), timeout]);
+  } catch (err) { joined = false; }
+  finally { clearTimeout(timeoutId); }
+  if (generation !== state.queueGeneration || !state.queueing) return;
+  if (!joined) {
+    cancelQueue('ROOM CONNECTION FAILED');
+    $('queue-detail').textContent = 'Could not connect to PeerJS. Check your connection, then try again.';
+    return;
+  }
+  state.netReady = true;
+  broadcastState(performance.now());
+  refreshQueue();
+}
 
+function beginMatch(online) {
+  if (state.started) return;
+  state.queueing = false;
+  state.onlineMatch = !!online;
+  state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
+  state.level = levelForXp(state.xp);
+  state.matchId = 'arena-' + Date.now().toString(36);
   setupWorld(state.mapId);
   state.started = true;
   $('start-screen').classList.add('hidden');
   $('hud').classList.remove('hidden');
-  $('hud-room').textContent = 'ROOM ' + state.roomId;
+  $('hud-room').textContent = state.roomId;
   buildViewModel();
-  addFeed('MATCH STARTED · ' + getMap(state.mapId).name);
-
-  const net = typeof window.ArenaNet !== 'undefined' ? window.ArenaNet : null;
-  if (net) {
-    try {
-      if (typeof net.join === 'function') {
-        const joined = net.join(state.roomId, {
-          id: myId, name: state.callsign, char: state.charId,
-          level: state.level, hp: state.maxHp
-        });
-        state.netReady = true;
-        if (joined && typeof joined.then === 'function') {
-          joined.then((ok) => {
-            if (!ok && (!net.status || !net.status().connected)) {
-              state.netReady = false;
-              addFeed('PEER NETWORK OFFLINE · DEMO BOTS');
-            }
-          }).catch(() => { state.netReady = false; });
-        }
-      }
-      if (typeof net.onState === 'function') {
-        net.onState((states) => { state.remoteStates = Array.isArray(states) ? states : []; });
-      }
-      if (typeof net.onHit === 'function') net.onHit(handleIncomingHit);
-    } catch (err) {
-      console.warn('ArenaNet unavailable; continuing in demo mode.', err);
-      state.netReady = false;
-    }
-  }
-  if (!state.netReady) addFeed('DEMO MODE · LOCAL BOTS');
-
-  const wallet = typeof window.ArenaWallet !== 'undefined' ? window.ArenaWallet : null;
-  if (wallet && typeof wallet.connect === 'function') {
-    try {
-      setWalletStatus('CONNECTING WALLET…');
-      const connected = await wallet.connect();
-      if (connected && connected.ok === false) {
-        throw new Error(connected.error || 'Wallet not connected');
-      }
-      state.walletConnected = true;
-      wireWalletActions();
-      refreshWalletStatus();
-      setWalletStatus('WALLET CONNECTED · ENTERING MATCH', 'ready');
-      if (typeof wallet.enter === 'function') {
-        const pkgPath = wallet.PKG_PATH || MATCH_PKG_PATH;
-        const entered = await wallet.enter(state.matchId, pkgPath);
-        if (entered && entered.ok === false) throw new Error(entered.error || 'Entry failed');
-      }
-      refreshWalletStatus();
-      addFeed(`ENTRY PAID · 2 TOKENS · REWARD ${KILL_REWARD}/KILL`, 'gold');
-    } catch (err) {
-      console.warn('ArenaWallet unavailable; continuing in demo mode.', err);
-      state.walletConnected = false;
-      setWalletStatus('DEMO MODE · WALLET UNAVAILABLE', 'error');
-      addFeed('DEMO MODE · REWARDS SIMULATED');
-    }
-  } else {
-    setWalletStatus('DEMO MODE · NO WALLET DETECTED', 'error');
-    addFeed('DEMO MODE · REWARDS SIMULATED');
-  }
+  addFeed((online ? 'QUEUE READY · ' : 'PRACTICE STARTED · ') + getMap(state.mapId).name);
+  $('resume-overlay').classList.toggle('hidden', document.pointerLockElement === canvas);
+  if (!online) requestLock();
+  updateHUD();
 }
 
+function startPractice() {
+  if (state.queueing) cancelQueue('PRACTICE MODE');
+  state.roomId = 'local-practice';
+  state.netReady = false;
+  state.remoteStates = [];
+  beginMatch(false);
+}
+
+/* ---------------------------------- start --------------------------------- */
 /* ---------------------------------- inputs -------------------------------- */
 document.addEventListener('keydown', (e) => {
   keys.add(e.code);
@@ -1153,13 +1313,26 @@ window.addEventListener('resize', () => {
   viewCamera.updateProjectionMatrix();
 });
 
-$('play-btn').addEventListener('click', () => { startGame().catch((err) => console.error(err)); });
+$('join-btn').addEventListener('click', () => { joinGame().catch((err) => console.error(err)); });
+$('practice-btn').addEventListener('click', startPractice);
+$('respawn-btn').addEventListener('click', completeRespawn);
+$('topup-btn').addEventListener('click', topUpForRespawn);
+$('return-btn').addEventListener('click', returnToLobby);
 
 /* -------------------------------- main loop ------------------------------- */
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - clock.last) / 1000, 0.05);
   clock.last = now;
+
+  if (state.queueing) {
+    updateQueueUI(countQueuePlayers(state.remoteStates, myId));
+    refreshQueue();
+    if (state.netReady && now - state.queueLastBroadcast >= 250) {
+      state.queueLastBroadcast = now;
+      broadcastState(now);
+    }
+  }
 
   if (state.started && state.world) {
     updatePlayer(dt, now);
@@ -1176,7 +1349,7 @@ function frame(now) {
   state.recoil = Math.max(0, state.recoil - dt * 7);
   state.muzzle = Math.max(0, state.muzzle - dt * 10);
   if (viewModel) {
-    viewModel.position.z = -0.62 + state.recoil * 0.13;
+    viewModel.position.z = -0.56 + state.recoil * 0.13;
     viewModel.position.y = -0.25 - state.recoil * 0.03;
     viewModel.rotation.x = -state.recoil * 0.22;
   }
@@ -1193,13 +1366,15 @@ function frame(now) {
   renderer.render(viewScene, viewCamera);
 }
 
+state.roomId = new URLSearchParams(location.search).get('room') || 'arena-ledger-ffa';
 $('callsign').value = state.callsign;
 renderMapCards();
 renderCharacterCards();
 renderWeaponCards();
 loadSoldierModel();
-detectWallet();
+loadWeaponModels();
+updateQueueUI(1);
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, loadSoldierModel, playClip };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, joinGame, beginMatch, countQueuePlayers, canStartMatch, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip };
 requestAnimationFrame(frame);

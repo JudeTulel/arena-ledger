@@ -1,14 +1,15 @@
 # Arena Ledger
 
-A three.js multiplayer shooter on Gno.land with an on-chain play-to-earn economy.
+Arena Ledger is a browser-based Three.js arena FPS with three battlegrounds, three operatives, rifle-first weapon loadouts, slide and dash movement, XP unlocks and animated low-poly soldiers.
 
-- Swap GNOT for play tokens with `Buy` (1 ugnot = 1 millitoken), or take a testnet faucet grant.
-- Pay 2 tokens to enter a match.
-- When you shoot someone down, part of their entry stake moves to you and shows as `+1.2` in the HUD.
-- A share of every entry fee funds a community pool with boosted reward windows across the day.
-- Animated soldier GLB with nine clips (idle, run, shoot, reload, hit, death and walking variants)
-- Three maps (indoor CQC, jungle, desert island), three characters, six weapons, three player levels.
+## Play
 
-Demo: https://judetulel.github.io/arena-ledger/demo.mp4 (31s narrated walkthrough).
+Serve the `game/` directory over HTTP, or open the published [GitHub Pages game](https://judetulel.github.io/arena-ledger/). Choose a loadout and select **Join Game** to wait for a shared-room match with at least five compatible players. **Practice vs Bots** starts a local match immediately. Controls: WASD to move, Space to jump, Shift to slide, E to dash, mouse to aim, left click to fire, R to reload and 1–6 to switch weapons.
 
-Status: contracts are written, deployed to onyx testnet and linted locally; onyx testnet package approval is currently stalled chain-wide, so deployment is pending an approver.
+Demo tokens are local browser progression: kills grant 1.2 and deaths deduct 1.2. Automatic respawn requires a pre-death balance of at least 2.0; otherwise, use the game-only demo top-up to reach 2.0 before choosing **Respawn Now**. These test balances are stored in the browser and are not connected to a wallet, payment service or smart contract.
+
+## Multiplayer note
+
+The published client is static GitHub Pages and currently uses PeerJS with one browser acting as the room host/relay. This is a casual prototype, not authoritative matchmaking or a secure competitive referee. Five-player queue visibility depends on clients sharing a room and the host browser staying reachable. Ranked, persistent or prize-bearing multiplayer requires a dedicated server.
+
+Weapon models in `game/models/quaternius/` are selected from the user-supplied Ultimate Gun Pack by Quaternius. Its included notice dedicates the models to the public domain under CC0 1.0 Universal.

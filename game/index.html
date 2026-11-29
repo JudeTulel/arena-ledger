@@ -1,9 +1,10 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>ARENA LEDGER — 3D Skirmish</title>
+  <meta name="theme-color" content="#0a0e13" />
+  <title>Arena Ledger — Multiplayer FPS</title>
   <link rel="stylesheet" href="./style.css" />
   <script type="importmap">
   {
@@ -15,96 +16,107 @@
   </script>
   <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
   <script src="./net.js" defer></script>
-  <script src="./wallet.js" defer></script>
 </head>
 <body>
   <div id="game-root"></div>
 
-  <!-- ================= IN-GAME HUD ================= -->
   <div id="hud" class="hidden">
-    <div class="hud-panel hud-top-left">
-      <div class="brand-mini">ARENA LEDGER <span class="divider">/</span> <span id="hud-map">THE FOUNDRY</span></div>
-      <div class="level-line">
-        <span id="hud-level" class="level-badge">LVL 1</span>
-        <span id="hud-xp-text" class="xp-text">XP 0 / 100</span>
-      </div>
+    <section class="hud-card hud-top-left">
+      <div class="hud-brand"><span class="brand-mark">AL</span><span>ARENA LEDGER</span><i></i><strong id="hud-map">THE FOUNDRY</strong></div>
+      <div class="level-line"><span id="hud-level" class="level-badge">LVL 1</span><span id="hud-xp-text" class="xp-text">XP 0 / 100</span></div>
       <div class="bar-track"><div id="xp-fill" class="bar-fill xp-fill"></div></div>
-      <div class="sub-stat"><span id="hud-char">MARINE · 100 HP</span><span class="dot-sep">·</span><span id="hud-room">ROOM arena-demo</span></div>
-    </div>
+      <div class="sub-stat"><span id="hud-char">MARINE · 7.8 SPD</span><span>ROOM <b id="hud-room">arena-ledger</b></span></div>
+    </section>
 
-    <div class="hud-panel hud-top-right">
-      <div class="kills-line">KILLS <strong id="hud-kills">0</strong></div>
-      <div id="kill-feed" class="kill-feed"></div>
-      <div id="net-status" class="net-status">LOCAL DEMO</div>
-    </div>
+    <section class="hud-card hud-top-right">
+      <div class="combat-stats"><div><small>ELIMINATIONS</small><strong id="hud-kills">0</strong></div><div class="token-stat"><small>DEMO TOKENS</small><strong id="hud-tokens">5.0</strong></div></div>
+      <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
+      <div id="net-status" class="net-status">PRACTICE · LOCAL BOTS</div>
+    </section>
 
     <div id="crosshair" aria-hidden="true"><i class="ch top"></i><i class="ch bottom"></i><i class="ch left"></i><i class="ch right"></i><i class="ch dot"></i></div>
     <div id="hitmarker" aria-hidden="true">✕</div>
-    <div id="reward-toast" aria-live="polite"><span class="reward-plus">+1.2</span><span class="reward-label">TOKENS EARNED</span></div>
+    <div id="reward-toast" aria-live="polite"><span class="reward-plus">+1.2</span><span class="reward-label">DEMO TOKENS</span></div>
     <div id="damage-vignette" aria-hidden="true"></div>
     <div id="low-health" aria-hidden="true">CRITICAL</div>
 
-    <div class="hud-panel hud-bottom-left">
-      <div class="stat-label">HEALTH <strong id="hud-hp">100</strong><span id="hud-maxhp" class="muted">/ 100</span></div>
+    <section class="hud-card hud-bottom-left">
+      <div class="health-heading"><span>VITALS</span><strong><b id="hud-hp">100</b><small id="hud-maxhp">/ 100</small></strong></div>
       <div class="bar-track hp-track"><div id="hp-fill" class="bar-fill hp-fill"></div></div>
-      <div class="hint-line">WASD move · SPACE jump · SHIFT crouch/slide · E dash<br />MOUSE aim · CLICK fire · R reload · 1–6 weapon</div>
-    </div>
+      <div class="hint-line">WASD MOVE <i>·</i> SPACE JUMP <i>·</i> SHIFT SLIDE <i>·</i> E DASH<br />MOUSE AIM <i>·</i> CLICK FIRE <i>·</i> R RELOAD <i>·</i> 1–6 LOADOUT</div>
+    </section>
 
-    <div class="hud-panel hud-bottom-right">
-      <div id="hud-weapon" class="weapon-name">PISTOL</div>
-      <div class="ammo-line"><strong id="hud-ammo">12</strong><span class="ammo-sep">/</span><span class="ammo-reserve">∞</span></div>
+    <section class="hud-card hud-bottom-right">
+      <div class="weapon-label">CURRENT WEAPON</div>
+      <div id="hud-weapon" class="weapon-name">CARBINE</div>
+      <div class="ammo-line"><strong id="hud-ammo">30</strong><span class="ammo-sep">/</span><span class="ammo-reserve">∞</span></div>
       <div id="reload-hint" class="reload-hint">&nbsp;</div>
-    </div>
+    </section>
   </div>
 
-  <!-- ================= START SCREEN ================= -->
-  <div id="start-screen">
-    <div class="start-shell">
-      <header class="start-header">
-        <div class="eyebrow">GNO.LAND PLAY-TO-EARN SKIRMISH · DEMO BUILD</div>
-        <h1>ARENA <span>LEDGER</span></h1>
-        <p class="tagline">Three battlegrounds. Three operatives. Six weapons. Wallet-enabled matches pay <b>+1.2</b> tokens per takedown.</p>
+  <main id="start-screen">
+    <div class="lobby-shell">
+      <header class="topbar">
+        <div class="brand-lockup"><span class="brand-mark brand-mark-large">AL</span><div><strong>ARENA <b>LEDGER</b></strong><small>FAST-ENTRY ARENA FPS</small></div></div>
+        <div class="live-tag"><span class="live-dot"></span> MULTIPLAYER QUEUE <b>·</b> 5 TO START</div>
       </header>
 
-      <div class="loadout-grid">
-        <section class="loadout-card">
-          <h2><span class="num">01</span> BATTLEGROUND</h2>
-          <div id="map-list" class="option-list"></div>
-        </section>
-        <section class="loadout-card">
-          <h2><span class="num">02</span> OPERATIVE</h2>
-          <div id="char-list" class="option-list"></div>
-        </section>
-        <section class="loadout-card">
-          <h2><span class="num">03</span> LOADOUT <small id="unlock-hint">LEVEL 1 UNLOCKS</small></h2>
-          <div id="weapon-list" class="option-list"></div>
-        </section>
-      </div>
+      <section class="hero-row">
+        <div class="hero-copy">
+          <div class="eyebrow"><span></span> DROP IN. MOVE FAST. HOLD YOUR GROUND.</div>
+          <h1>THE ARENA<br /><em>IS OPEN.</em></h1>
+          <p>Slide through the lanes. Dash into the fight. Pick a rifle and make every shot count.</p>
+          <div class="feature-strip"><span><b>01</b> 3 BATTLEFIELDS</span><span><b>02</b> 3 OPERATIVES</span><span><b>03</b> 6 WEAPONS</span></div>
+        </div>
+        <div class="match-stamp" aria-label="Free for all mode">
+          <div class="stamp-top"><span>MODE</span><b>LIVE QUEUE</b></div>
+          <div class="stamp-main">FFA</div>
+          <div class="stamp-bottom"><span>FREE-FOR-ALL</span><i></i><span>NO TEAMS</span></div>
+        </div>
+      </section>
 
-      <footer class="start-footer">
-        <div class="footer-field">
-          <label for="callsign">CALLSIGN</label>
-          <input id="callsign" type="text" maxlength="16" spellcheck="false" autocomplete="off" />
-        </div>
-        <div class="footer-field wallet-field">
-          <label>WALLET STATUS</label>
-          <div id="wallet-status" class="wallet-status">CHECKING…</div>
-          <div class="wallet-actions">
-            <button id="buy-btn" type="button">BUY 2 TOKENS · 0.002 GNOT</button>
-            <button id="faucet-btn" type="button">GET 10 TESTNET TOKENS</button>
-            <button id="claim-btn" type="button">CLAIM BOUNTY</button>
-            <button id="withdraw-btn" type="button">WITHDRAW BOUNTY</button>
-          </div>
-        </div>
-        <button id="play-btn" type="button"><span class="play-icon">▶</span> ENTER MATCH <small>2 TOKENS</small></button>
-        <div class="hint-strip">WASD move &nbsp;·&nbsp; SPACE jump &nbsp;·&nbsp; SHIFT crouch/slide &nbsp;·&nbsp; E dash &nbsp;·&nbsp; mouse look &nbsp;·&nbsp; click fire &nbsp;·&nbsp; R reload &nbsp;·&nbsp; 1–6 swap weapon &nbsp;·&nbsp; ESC release cursor</div>
-      </footer>
+      <section class="loadout-grid" aria-label="Match loadout">
+        <article class="loadout-card map-card">
+          <div class="card-heading"><span class="step-no">01</span><div><h2>BATTLEFIELD</h2><p>Choose where to fight</p></div><span class="card-icon">⌖</span></div>
+          <div id="map-list" class="option-list"></div>
+        </article>
+        <article class="loadout-card character-card">
+          <div class="card-heading"><span class="step-no">02</span><div><h2>OPERATIVE</h2><p>Pick your edge</p></div><span class="card-icon">◈</span></div>
+          <div id="char-list" class="option-list"></div>
+        </article>
+        <article class="loadout-card weapons-card">
+          <div class="card-heading"><span class="step-no">03</span><div><h2>ARSENAL</h2><p id="unlock-hint">LEVEL 1 UNLOCKS</p></div><span class="card-icon">⌁</span></div>
+          <div id="weapon-list" class="option-list"></div>
+        </article>
+      </section>
+
+      <section class="queue-bar" aria-label="Matchmaking">
+        <div class="queue-readout"><div class="queue-count"><strong id="queue-count">1</strong><span>/ 5</span></div><div class="queue-copy"><b id="queue-status">READY TO DEPLOY</b><span id="queue-detail">Match launches when five players are connected.</span></div></div>
+        <div class="queue-meter" aria-hidden="true"><span id="queue-fill"></span></div>
+        <div class="callsign-field"><label for="callsign">CALLSIGN</label><input id="callsign" type="text" maxlength="16" spellcheck="false" autocomplete="off" /></div>
+        <div class="queue-actions"><button id="practice-btn" type="button">PRACTICE <span>VS BOTS</span></button><button id="join-btn" type="button"><span class="join-glyph">▶</span> JOIN GAME</button></div>
+      </section>
+      <footer class="lobby-foot"><span id="queue-room">ROOM · ARENA-LEDGER</span><span>DEMO TOKENS ARE BROWSER-LOCAL, NOT REAL-CURRENCY</span><span>WASD · SPACE · SHIFT · E · MOUSE</span></footer>
+    </div>
+  </main>
+
+  <div id="resume-overlay" class="hidden"><div class="resume-box"><span>▶</span> CLICK TO RESUME <small>ESC releases the cursor</small></div></div>
+  <div id="respawn-overlay" class="hidden">
+    <div class="respawn-box">
+      <span class="respawn-kicker">COMBAT LOG</span>
+      <span id="respawn-title" class="respawn-title">DOWNED</span>
+      <span id="respawn-sub" class="respawn-sub">RESPAWNING IN <b id="respawn-count">2</b></span>
+      <div class="death-loss">−1.2 <span>DEMO TOKENS</span></div>
+      <p id="respawn-hint" class="respawn-hint">Top up local demo tokens to 2.0 to respawn.</p>
+      <div class="death-actions">
+        <button id="respawn-btn" type="button" disabled>NEED 2.0 TOKENS</button>
+        <button id="topup-btn" class="hidden" type="button">TOP UP +<b id="topup-amount">0.0</b></button>
+        <button id="return-btn" type="button">RETURN TO LOBBY</button>
+      </div>
+      <span class="respawn-fineprint">LOCAL DEMO TOKENS · NO WALLET OR PAYMENT</span>
     </div>
   </div>
 
-  <div id="resume-overlay" class="hidden"><div class="resume-box"><span>▶</span> CLICK TO RESUME <small>ESC releases the cursor</small></div></div>
-  <div id="respawn-overlay" class="hidden"><div class="respawn-box"><span class="respawn-title">DOWNED</span><span class="respawn-sub">RESPAWNING IN <b id="respawn-count">2</b>…</span></div></div>
-
-  <script type="module" src="./game.js?v=5"></script>
+  <script type="module" src="./game.js?v=6"></script>
 </body>
 </html>

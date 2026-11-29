@@ -137,7 +137,7 @@
     var target = msg.targetId;
     if (isHost) {
       if (target === localId) {
-        deliverHit({ fromId: msg.fromId, damage: msg.damage, weapon: msg.weapon });
+        deliverHit({ fromId: msg.fromId, targetId: msg.targetId, damage: msg.damage, weapon: msg.weapon });
         return;
       }
       var targetPid = peerIdForStateId(target);
@@ -152,7 +152,7 @@
         }
       }
     } else {
-      deliverHit({ fromId: msg.fromId, damage: msg.damage, weapon: msg.weapon });
+      deliverHit({ fromId: msg.fromId, targetId: msg.targetId, damage: msg.damage, weapon: msg.weapon });
     }
   }
 
