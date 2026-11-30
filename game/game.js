@@ -117,8 +117,11 @@ const state = {
   remotes: new Map(),
   bots: [],
   effects: [],
+  projectiles: [],
   damageFlash: 0,
   hitMarker: 0,
+  hitDirectionAngle: 0,
+  hitDirectionTimer: 0,
   recoil: 0,
   muzzle: 0,
   lastBroadcast: 0,
@@ -530,6 +533,7 @@ function resetPlayer() {
   state.autoRespawn = false;
   state.respawnAt = 0;
   state.lastHitBy = null;
+  state.hitDirectionTimer = 0;
   state.velY = 0;
   state.grounded = true;
   state.eyeHeight = EYE;
@@ -617,6 +621,7 @@ function spawnBots(count) {
 }
 
 function setupWorld(mapId) {
+  clearProjectiles();
   if (state.world) state.world.dispose();
   if (state.playerAvatar) {
     activeAvatars.delete(state.playerAvatar);
@@ -697,14 +702,6 @@ function findEntity(obj) {
   return null;
 }
 
-function spawnTracer(from, to, color) {
-  const geo = new THREE.BufferGeometry().setFromPoints([from, to]);
-  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.92, depthWrite: false });
-  const line = new THREE.Line(geo, mat);
-  scene.add(line);
-  state.effects.push({ obj: line, ttl: 0.11, max: 0.11, kind: 'line' });
-}
-
 function spawnImpact(point, color) {
   const mesh = new THREE.Mesh(
     new THREE.IcosahedronGeometry(0.11, 0),
@@ -741,12 +738,174 @@ function muzzleWorld() {
   return camera.localToWorld(new THREE.Vector3(0.29, -0.24, -0.56 - (w.visualLength || 0.95) * 0.62));
 }
 
-function explode(point, weapon) {
+function spawnProjectile(from, direction, weapon, options = {}) {
+  if (!from || !direction || direction.lengthSq() < 1e-8) return null;
+  const velocityDirection = direction.clone().normalize();
+  const speed = options.speed || weapon.projectileSpeed || 110;
+  const maxDistance = Math.max(0.1, options.range ?? weapon.range ?? 100);
+  const radius = options.visualOnly ? 0.03 : 0.045;
+  const position = from.clone();
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(radius, 8, 6),
+    new THREE.MeshBasicMaterial({ color: weapon.color, transparent: true, opacity: 0.96, depthWrite: false, toneMapped: false })
+  );
+  mesh.position.copy(position);
+  scene.add(mesh);
+
+  const trailGeometry = new THREE.BufferGeometry().setFromPoints([
+    position.clone().addScaledVector(velocityDirection, -0.7), position
+  ]);
+  const trail = new THREE.Line(trailGeometry, new THREE.LineBasicMaterial({
+    color: weapon.color, transparent: true, opacity: 0.62, depthWrite: false, toneMapped: false
+  }));
+  scene.add(trail);
+
+  const projectile = {
+    mesh, trail, position, direction: velocityDirection, speed, remaining: maxDistance,
+    ttl: maxDistance / speed + 0.2, radius, weapon, owner: options.owner || 'player',
+    shooter: options.shooter || null, sourcePosition: position.clone(), targetPlayer: !!options.targetPlayer,
+    visualOnly: !!options.visualOnly, damage: options.damage ?? weapon.damage
+  };
+  state.projectiles.push(projectile);
+  return projectile;
+}
+
+function updateProjectileTrail(projectile) {
+  projectile.mesh.position.copy(projectile.position);
+  const positions = projectile.trail.geometry.attributes.position;
+  const tail = projectile.position.clone().addScaledVector(projectile.direction, -0.7);
+  positions.setXYZ(0, tail.x, tail.y, tail.z);
+  positions.setXYZ(1, projectile.position.x, projectile.position.y, projectile.position.z);
+  positions.needsUpdate = true;
+  projectile.trail.geometry.computeBoundingSphere();
+}
+
+function disposeProjectile(projectile) {
+  scene.remove(projectile.mesh, projectile.trail);
+  projectile.mesh.geometry.dispose();
+  projectile.mesh.material.dispose();
+  projectile.trail.geometry.dispose();
+  projectile.trail.material.dispose();
+}
+
+function clearProjectiles() {
+  for (const projectile of state.projectiles) disposeProjectile(projectile);
+  state.projectiles.length = 0;
+}
+
+function projectilePlayerHit(start, end, projectileRadius) {
+  if (state.dead || !state.started) return null;
+  const feetY = state.pos.y - state.eyeHeight;
+  const bodyHeight = state.crouching ? CROUCH_COLLIDER_HEIGHT : 1.8;
+  const bodyRadius = 0.36;
+  const coreHeight = Math.max(0, bodyHeight - bodyRadius * 2);
+  const segment = new THREE.Line3(start, end);
+  const centre = new THREE.Vector3(state.pos.x, feetY + bodyRadius, state.pos.z);
+  const closest = new THREE.Vector3();
+  const samples = Math.max(4, Math.ceil(coreHeight / 0.16));
+  for (let i = 0; i <= samples; i++) {
+    centre.y = feetY + bodyRadius + coreHeight * (i / samples);
+    segment.closestPointToPoint(centre, true, closest);
+    if (closest.distanceToSquared(centre) <= (bodyRadius + projectileRadius) ** 2) return closest.clone();
+  }
+  return null;
+}
+
+function updateProjectiles(dt) {
+  for (let i = state.projectiles.length - 1; i >= 0; i--) {
+    const projectile = state.projectiles[i];
+    projectile.ttl -= dt;
+    const travel = Math.min(projectile.speed * dt, projectile.remaining);
+    const end = projectile.position.clone().addScaledVector(projectile.direction, travel);
+    let collision = null;
+
+    if (!projectile.visualOnly && travel > 0) {
+      const targets = state.world?.shootables ? state.world.shootables.slice() : [];
+      if (projectile.owner === 'player') targets.push(...avatarTargets());
+      if (targets.length) {
+        raycaster.set(projectile.position, projectile.direction);
+        raycaster.near = 0;
+        raycaster.far = travel + projectile.radius;
+        const hit = raycaster.intersectObjects(targets, true)[0];
+        if (hit && hit.distance <= travel + projectile.radius) {
+          collision = { kind: 'world-or-avatar', point: hit.point.clone(), object: hit.object, distance: hit.distance };
+        }
+      }
+
+      if (projectile.targetPlayer) {
+        const point = projectilePlayerHit(projectile.position, end, projectile.radius);
+        if (point) {
+          const distance = projectile.position.distanceTo(point);
+          if (!collision || distance < collision.distance) collision = { kind: 'player', point, distance };
+        }
+      }
+    }
+
+    if (collision) {
+      projectile.position.copy(collision.point);
+      updateProjectileTrail(projectile);
+      if (collision.kind === 'player') {
+        applyPlayerDamage(projectile.damage, projectile.shooter, collision.point, projectile.sourcePosition);
+      } else {
+        const entity = findEntity(collision.object);
+        if (entity && !entity.dead) {
+          applyHit(entity, projectile.damage, projectile.weapon, collision.point);
+          if (projectile.weapon.splash) explode(collision.point, projectile.weapon, entity);
+        } else {
+          spawnImpact(collision.point, projectile.weapon.color);
+          if (projectile.weapon.splash) explode(collision.point, projectile.weapon);
+        }
+      }
+      disposeProjectile(projectile);
+      state.projectiles.splice(i, 1);
+      continue;
+    }
+
+    projectile.position.copy(end);
+    projectile.remaining -= travel;
+    updateProjectileTrail(projectile);
+    if (projectile.remaining <= 0 || projectile.ttl <= 0) {
+      if (!projectile.visualOnly && projectile.owner === 'player' && projectile.weapon.splash) {
+        explode(projectile.position, projectile.weapon);
+      }
+      disposeProjectile(projectile);
+      state.projectiles.splice(i, 1);
+    }
+  }
+}
+
+function showHitDirection(sourcePosition) {
+  if (sourcePosition) {
+    const direction = sourcePosition.clone().sub(new THREE.Vector3(state.pos.x, state.pos.y, state.pos.z));
+    direction.y = 0;
+    if (direction.lengthSq() > 1e-6) {
+      direction.normalize();
+      const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
+      const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
+      state.hitDirectionAngle = THREE.MathUtils.radToDeg(Math.atan2(direction.dot(right), direction.dot(forward)));
+    }
+  }
+  state.hitDirectionTimer = 0.85;
+}
+
+function applyPlayerDamage(damage, shooter, point, sourcePosition = null) {
+  if (state.dead || !state.started) return;
+  state.hp = Math.max(0, state.hp - damage);
+  state.damageFlash = Math.min(1, state.damageFlash + 0.45);
+  state.lastHitBy = shooter?.id || null;
+  showHitDirection(sourcePosition || shooter?.group?.position || null);
+  const sourceName = shooter?.name || shooter?.id || 'RIVAL';
+  addFeed(`${sourceName} ▸ YOU`, 'danger');
+  if (point) spawnImpact(point, 0xff5866);
+  if (state.hp <= 0) killPlayer();
+}
+
+function explode(point, weapon, excludedEntity = null) {
   spawnExplosion(point, weapon.color);
   const radius = weapon.splash || 0;
   if (!radius) return;
   for (const ent of [...state.bots, ...state.remotes.values()]) {
-    if (ent.dead || !ent.group.visible) continue;
+    if (ent === excludedEntity || ent.dead || !ent.group.visible) continue;
     const centre = ent.group.position.clone().setY(1.1);
     const d = centre.distanceTo(point);
     if (d < radius) applyHit(ent, weapon.damage * (1 - d / radius), weapon, centre);
@@ -793,16 +952,10 @@ function attemptFire(now) {
       .normalize();
     raycaster.set(origin, dir);
     raycaster.far = w.range;
-    const hits = raycaster.intersectObjects(targets, true);
-    const hit = hits.length ? hits[0] : null;
-    const end = hit ? hit.point.clone() : origin.clone().addScaledVector(dir, w.range);
-    if (pellet < 3 || (w.pellets || 1) === 1) spawnTracer(from, end, w.color);
-    if (hit) {
-      const ent = findEntity(hit.object);
-      if (ent && !ent.dead) applyHit(ent, w.damage, w, hit.point);
-      else spawnImpact(hit.point, w.color);
-    }
-    if (w.splash) explode(end, w);
+    const aimHit = raycaster.intersectObjects(targets, true)[0];
+    const aimPoint = aimHit ? aimHit.point.clone() : origin.clone().addScaledVector(dir, w.range);
+    const projectileDirection = aimPoint.sub(from).normalize();
+    spawnProjectile(from, projectileDirection, w, { owner: 'player', shooter: state.playerAvatar });
   }
   if (state.ammo === 0) startReload();
 }
@@ -907,6 +1060,7 @@ function completeRespawn() {
 
 function returnToLobby() {
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
+  clearProjectiles();
   clearNetworkListeners();
   state.netReady = false;
   state.onlineMatch = false;
@@ -914,6 +1068,7 @@ function returnToLobby() {
   state.autoRespawn = false;
   state.started = false;
   state.dead = false;
+  state.hitDirectionTimer = 0;
   state.remoteStates = [];
   if (document.pointerLockElement) document.exitPointerLock();
   $('respawn-overlay').classList.add('hidden');
@@ -1095,15 +1250,33 @@ function updateBots(dt, now) {
     const horizontalSpeed = Math.hypot(pos.x - prevX, pos.z - prevZ) / Math.max(dt, 0.001);
     updateLocomotion(bot, horizontalSpeed);
 
-    const toPlayer = camera.position.clone().sub(pos.clone().setY(1.2));
-    if (distW > 0 && toPlayer.length() < 27 && now >= bot.nextShot &&
-        hasLineOfSight(pos.clone().setY(1.25), camera.position)) {
-      bot.nextShot = now + 2600 + Math.random() * 2200;
-      playClip(bot, horizontalSpeed > 0.1 && bot.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
-      spawnTracer(avatarMuzzleWorld(bot), camera.position.clone(), colorFromId(bot.id));
-      state.damageFlash = Math.min(1, state.damageFlash + 0.45);
-      state.hp = Math.max(0, state.hp - (5 + Math.floor(Math.random() * 6)));
-      if (state.hp <= 0) killPlayer();
+    const targetHeight = state.crouching ? CROUCH_COLLIDER_HEIGHT * 0.58 : 0.95;
+    const targetPosition = new THREE.Vector3(
+      state.pos.x, state.pos.y - state.eyeHeight + targetHeight, state.pos.z
+    );
+    const toPlayer = targetPosition.clone().sub(pos.clone().setY(1.2));
+    const canEngage = !state.dead && distW > 0 && toPlayer.length() < 27 &&
+      hasLineOfSight(pos.clone().setY(1.25), targetPosition);
+    if (canEngage) {
+      bot.group.rotation.y = Math.atan2(-toPlayer.x, -toPlayer.z);
+      if (now >= bot.nextShot) {
+        bot.nextShot = now + 2600 + Math.random() * 2200;
+        playClip(bot, horizontalSpeed > 0.1 && bot.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
+        const weapon = weaponById(bot.weaponId);
+        const from = avatarMuzzleWorld(bot);
+        const baseDirection = targetPosition.clone().sub(from).normalize();
+        const damage = Math.max(3, Math.round(weapon.damage * 0.25));
+        for (let pellet = 0; pellet < (weapon.pellets || 1); pellet++) {
+          const direction = baseDirection.clone().add(new THREE.Vector3(
+            (Math.random() - 0.5) * 2 * weapon.spread,
+            (Math.random() - 0.5) * 2 * weapon.spread,
+            (Math.random() - 0.5) * weapon.spread
+          )).normalize();
+          spawnProjectile(from, direction, weapon, {
+            owner: 'bot', shooter: bot, targetPlayer: true, damage
+          });
+        }
+      }
     }
   }
 }
@@ -1163,7 +1336,19 @@ function syncRemotes(dt, now) {
     if (s.shooting && now > remote.nextTracer) {
       remote.nextTracer = now + 190;
       playClip(remote, remoteSpeed > 0.1 && remote.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
-      spawnTracer(avatarMuzzleWorld(remote), camera.position.clone(), colorFromId(s.id));
+      const weapon = weaponById(remote.weaponId);
+      const from = avatarMuzzleWorld(remote);
+      const aimPitch = Array.isArray(s.rot) ? Number(s.rot[1]) || 0 : 0;
+      const aimYaw = remote.group.rotation.y;
+      const direction = new THREE.Vector3(
+        -Math.sin(aimYaw) * Math.cos(aimPitch),
+        Math.sin(aimPitch),
+        -Math.cos(aimYaw) * Math.cos(aimPitch)
+      );
+      spawnProjectile(from, direction, weapon, {
+        owner: 'remote', shooter: remote, visualOnly: true,
+        range: Math.min(weapon.range, camera.position.distanceTo(from))
+      });
     }
   }
   for (const [id, remote] of state.remotes) {
@@ -1177,6 +1362,7 @@ function syncRemotes(dt, now) {
 }
 
 function updateEffects(dt) {
+  state.hitDirectionTimer = Math.max(0, state.hitDirectionTimer - dt);
   for (let i = state.effects.length - 1; i >= 0; i--) {
     const effect = state.effects[i];
     effect.ttl -= dt;
@@ -1225,6 +1411,9 @@ function updateHUD() {
   $('reload-hint').textContent = state.reloading > 0 ? 'RELOADING…' : (state.ammo === 0 ? 'PRESS R TO RELOAD' : '\u00a0');
   $('damage-vignette').style.opacity = (state.damageFlash * 0.85).toFixed(2);
   $('hitmarker').classList.toggle('on', state.hitMarker > 0);
+  const hitDirection = $('hit-direction');
+  hitDirection.style.setProperty('--hit-angle', `${state.hitDirectionAngle}deg`);
+  hitDirection.classList.toggle('on', state.hitDirectionTimer > 0 && !state.dead);
 
   const netStatus = $('net-status');
   netStatus.textContent = state.onlineMatch
@@ -1240,10 +1429,24 @@ function handleIncomingHit(hit) {
     if (!state.started || !state.onlineMatch || state.queueing || state.dead) return;
     if (target && target !== myId) return;
     const damage = Number(info.damage) || 8;
-    state.lastHitBy = info.fromId || info.sourceId || null;
+    const sourceId = info.fromId || info.sourceId || null;
+    const attacker = sourceId
+      ? state.remotes.get(sourceId) || state.bots.find((bot) => bot.id === sourceId)
+      : null;
+    const suppliedPosition = info.fromPos || info.sourcePos || info.attackerPos;
+    const sourceState = state.remoteStates.find((player) => player?.id === sourceId);
+    const sourcePosition = Array.isArray(suppliedPosition)
+      ? new THREE.Vector3(Number(suppliedPosition[0]) || 0, Number(suppliedPosition[1]) || 0, Number(suppliedPosition[2]) || 0)
+      : suppliedPosition && Number.isFinite(suppliedPosition.x) && Number.isFinite(suppliedPosition.z)
+        ? new THREE.Vector3(suppliedPosition.x, Number(suppliedPosition.y) || 0, suppliedPosition.z)
+        : attacker?.group.position || (Array.isArray(sourceState?.pos)
+          ? new THREE.Vector3(Number(sourceState.pos[0]) || 0, Number(sourceState.pos[1]) || 0, Number(sourceState.pos[2]) || 0)
+          : null);
+    state.lastHitBy = sourceId;
     state.hp = Math.max(0, state.hp - damage);
     state.damageFlash = 1;
-    const source = info.fromId || info.sourceId || info.source || info.weapon || 'RIVAL';
+    showHitDirection(sourcePosition);
+    const source = attacker?.name || sourceId || info.source || info.weapon || 'RIVAL';
     addFeed(`${source} ▸ YOU`, 'danger');
     if (state.hp <= 0) killPlayer();
   } catch (err) { /* malformed network hit: ignore */ }
@@ -1483,6 +1686,7 @@ function frame(now) {
     updatePlayer(dt, now);
     updateBots(dt, now);
     syncRemotes(dt, now);
+    updateProjectiles(dt);
     updateEffects(dt);
     if (state.playerAvatar?.anim) {
       state.playerAvatar.anim.mixer.update(dt);

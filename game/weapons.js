@@ -31,37 +31,37 @@ export const CHARACTERS = [
 export const WEAPONS = [
   {
     id: 'carbine', name: 'CARBINE', level: 1, damage: 26, rpm: 420, magazine: 30,
-    spread: 0.018, range: 100, pellets: 1, reload: 1.35, auto: true,
+    spread: 0.018, range: 100, projectileSpeed: 115, pellets: 1, reload: 1.35, auto: true,
     modelAsset: 'AssaultRifle_1', gripX: 0.16, gripY: 0.28, visualLength: 0.98,
     color: 0x6fa8ff, blurb: 'Reliable rifle. A clean first pick for every range.'
   },
   {
     id: 'smg', name: 'SMG', level: 1, damage: 15, rpm: 880, magazine: 30,
-    spread: 0.038, range: 65, pellets: 1, reload: 1.4, auto: true,
+    spread: 0.038, range: 65, projectileSpeed: 95, pellets: 1, reload: 1.4, auto: true,
     modelAsset: 'SubmachineGun_1', gripX: 0.36, gripY: 0.44, visualLength: 0.82,
     color: 0x5ee08a, blurb: 'Close-quarters spray. High rate of fire.'
   },
   {
     id: 'rifle', name: 'RIFLE', level: 2, damage: 36, rpm: 540, magazine: 24,
-    spread: 0.014, range: 150, pellets: 1, reload: 1.7, auto: true,
+    spread: 0.014, range: 150, projectileSpeed: 130, pellets: 1, reload: 1.7, auto: true,
     modelAsset: 'AssaultRifle2_1', gripX: 0.39, gripY: 0.40, visualLength: 1.12,
     color: 0x6fa8ff, blurb: 'Versatile assault rifle. Controlled bursts.'
   },
   {
     id: 'shotgun', name: 'SHOTGUN', level: 2, damage: 12, rpm: 90, magazine: 6,
-    spread: 0.105, range: 42, pellets: 8, reload: 2.0, auto: false,
+    spread: 0.105, range: 42, projectileSpeed: 82, pellets: 8, reload: 2.0, auto: false,
     modelAsset: 'Shotgun_1', gripX: 0.31, gripY: 0.46, visualLength: 1.02,
     color: 0xff845d, blurb: 'Eight pellets per shell. Devastating up close.'
   },
   {
     id: 'sniper', name: 'SNIPER', level: 3, damage: 115, rpm: 48, magazine: 5,
-    spread: 0.002, range: 260, pellets: 1, reload: 2.25, auto: false,
+    spread: 0.002, range: 260, projectileSpeed: 190, pellets: 1, reload: 2.25, auto: false,
     modelAsset: 'SniperRifle_1', gripX: 0.32, gripY: 0.46, visualLength: 1.32,
     color: 0xc792ff, blurb: 'One shot, one takedown. Longest range.'
   },
   {
     id: 'launcher', name: 'LAUNCHER', level: 3, damage: 92, rpm: 52, magazine: 3,
-    spread: 0.006, range: 130, pellets: 1, reload: 2.6, auto: false,
+    spread: 0.006, range: 130, projectileSpeed: 74, pellets: 1, reload: 2.6, auto: false,
     splash: 5.5, visualLength: 1.08,
     color: 0xff6f91, blurb: 'Explosive payload with splash damage.'
   }

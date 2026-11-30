@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0a0e13" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css" />
+  <link rel="stylesheet" href="./style.css?v=13" />
   <script type="importmap">
   {
     "imports": {
@@ -38,6 +38,7 @@
     <div id="hitmarker" aria-hidden="true">✕</div>
     <div id="reward-toast" aria-live="polite"><span class="reward-plus">+1.2</span><span class="reward-label">DEMO TOKENS</span></div>
     <div id="damage-vignette" aria-hidden="true"></div>
+    <div id="hit-direction" aria-hidden="true"></div>
     <div id="low-health" aria-hidden="true">CRITICAL</div>
 
     <section class="hud-card hud-bottom-left">
@@ -109,14 +110,14 @@
       <div class="death-loss">−1.2 <span>DEMO TOKENS</span></div>
       <p id="respawn-hint" class="respawn-hint">Top up local demo tokens to 2.0 to respawn.</p>
       <div class="death-actions">
-        <button id="respawn-btn" type="button" disabled>NEED 2.0 TOKENS</button>
-        <button id="topup-btn" class="hidden" type="button">TOP UP +<b id="topup-amount">0.0</b></button>
-        <button id="return-btn" type="button">RETURN TO LOBBY</button>
-      </div>
-      <span class="respawn-fineprint">LOCAL DEMO TOKENS · NO WALLET OR PAYMENT</span>
+      <button id="respawn-btn" type="button" disabled>NEED 2.0 TOKENS</button>
+      <button id="topup-btn" class="hidden" type="button">TOP UP +<b id="topup-amount">0.0</b></button>
+      <button id="return-btn" type="button">RETURN TO LOBBY</button>
     </div>
+    <span class="respawn-fineprint">LOCAL DEMO TOKENS · NO WALLET OR PAYMENT</span>
   </div>
+</div>
 
-  <script type="module" src="./game.js?v=12"></script>
+  <script type="module" src="./game.js?v=13"></script>
 </body>
 </html>

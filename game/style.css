@@ -73,6 +73,10 @@ button { color: inherit; }
 .reward-plus { color: var(--gold); font: 800 38px var(--display); }
 .reward-label { color: #efdfbb; font-size: 8px; letter-spacing: 2.4px; }
 #damage-vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at center,transparent 48%,rgba(157,20,34,.68) 100%); opacity: 0; transition: opacity .15s; }
+#hit-direction { --hit-angle: 0deg; position: absolute; z-index: 1; left: 50%; top: 50%; width: 132px; height: 132px; border: 4px solid transparent; border-top-color: rgba(255, 74, 87, .92); border-radius: 50%; transform: translate(-50%,-50%) rotate(var(--hit-angle)); filter: drop-shadow(0 0 8px rgba(255, 55, 68, .8)); opacity: 0; transition: opacity .1s; pointer-events: none; }
+#hit-direction::after { position: absolute; top: -7px; left: 50%; width: 0; height: 0; content: ''; transform: translateX(-50%); border-left: 7px solid transparent; border-right: 7px solid transparent; border-bottom: 10px solid #ff5866; }
+#hit-direction.on { opacity: 1; animation: hitArcFlash .38s ease-out; }
+@keyframes hitArcFlash { 0% { filter: drop-shadow(0 0 14px rgba(255, 55, 68, 1)); } 100% { filter: drop-shadow(0 0 8px rgba(255, 55, 68, .8)); } }
 #low-health { position: absolute; left: 50%; bottom: 98px; color: var(--red); font: 700 11px var(--display); letter-spacing: 3px; opacity: 0; transform: translateX(-50%); }
 #low-health.on { opacity: 1; animation: pulse .7s infinite alternate; }
 .health-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 7px; color: #8d9ba2; font-size: 9px; font-weight: 700; letter-spacing: 1.3px; }
