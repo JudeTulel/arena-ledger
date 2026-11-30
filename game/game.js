@@ -24,6 +24,7 @@ const DASH_SPEED = 15;
 const SLIDE_DURATION = 0.48;
 // The imported soldier faces +Z; gameplay and the camera use -Z as forward.
 const MODEL_FORWARD_YAW = Math.PI;
+const AVATAR_HEIGHT = 1.9;
 const myId = 'PL-' + Math.random().toString(36).slice(2, 8).toUpperCase();
 const keys = new Set();
 const raycaster = new THREE.Raycaster();
@@ -258,6 +259,34 @@ function createWeaponAssembly(id) {
   return assembly;
 }
 
+function getSkinnedWorldBounds(root) {
+  const bounds = new THREE.Box3().makeEmpty();
+  root.updateWorldMatrix(true, true);
+  root.traverse((obj) => {
+    const positions = obj.isSkinnedMesh && obj.geometry?.getAttribute('position');
+    if (!positions || typeof obj.applyBoneTransform !== 'function') return;
+    obj.skeleton?.update();
+    const vertex = new THREE.Vector3();
+    for (let i = 0; i < positions.count; i++) {
+      vertex.fromBufferAttribute(positions, i);
+      obj.applyBoneTransform(i, vertex);
+      bounds.expandByPoint(vertex.applyMatrix4(obj.matrixWorld));
+    }
+  });
+  return bounds;
+}
+
+function alignHeldWeapon(entity) {
+  const mount = entity.weaponMount;
+  const hand = mount?.parent;
+  if (!hand) return;
+  entity.group.updateWorldMatrix(true, true);
+  const handWorld = hand.getWorldQuaternion(new THREE.Quaternion());
+  const actorWorld = entity.group.getWorldQuaternion(new THREE.Quaternion());
+  // Cancel animated wrist/arm rotation while keeping the grip attached to the hand.
+  mount.quaternion.copy(handWorld.invert().multiply(actorWorld));
+}
+
 function attachAvatarWeapon(entity) {
   if (!entity.weaponMount) return;
   while (entity.weaponMount.children.length) {
@@ -266,11 +295,9 @@ function attachAvatarWeapon(entity) {
     disposeObject(child);
   }
   const assembly = createWeaponAssembly(entity.weaponId);
-  // The soldier-facing wrapper turns the rig 180°; counter-rotate the held rifle
-  // so its muzzle continues to point along the game's -Z forward direction.
-  if (entity.soldierVisualRoot) assembly.rotation.y = MODEL_FORWARD_YAW;
   entity.weaponMount.add(assembly);
   entity.weaponMuzzle = assembly.userData.muzzlePoint || null;
+  alignHeldWeapon(entity);
 }
 
 async function loadWeaponModels() {
@@ -311,7 +338,7 @@ function attachSoldierModel(entity) {
   const box = new THREE.Box3().setFromObject(model);
   const height = box.max.y - box.min.y;
   model.userData.normHeight = height;
-  if (height > 0) model.scale.setScalar(1.9 / height);
+  if (height > 0) model.scale.setScalar(AVATAR_HEIGHT / height);
   const scaled = new THREE.Box3().setFromObject(model);
   model.position.y -= scaled.min.y;
 
@@ -345,6 +372,31 @@ function attachSoldierModel(entity) {
   });
   entity.procMeshes.forEach((mesh) => { mesh.visible = false; });
   playClip(entity, 'idle', true, 0);
+  mixer.update(1 / 60);
+
+  // Bind-pose bounds miss this rig's animated proportions. Normalize its posed
+  // skinned mesh from measured bounds, then align it with the gameplay root.
+  let posedBounds = getSkinnedWorldBounds(entity.group);
+  const targetHeight = AVATAR_HEIGHT * (Math.abs(entity.group.scale.y) || 1);
+  for (let pass = 0; pass < 3; pass++) {
+    const posedHeight = posedBounds.max.y - posedBounds.min.y;
+    if (!Number.isFinite(posedHeight) || posedHeight <= 0.001) break;
+    const ratio = targetHeight / posedHeight;
+    if (Math.abs(ratio - 1) < 0.001) break;
+    // The rig's bind-space transforms make the measured height respond
+    // quadratically to model scale, so converge with the square-root ratio.
+    model.scale.multiplyScalar(Math.sqrt(ratio));
+    entity.group.updateWorldMatrix(true, true);
+    posedBounds = getSkinnedWorldBounds(entity.group);
+  }
+  entity.group.updateWorldMatrix(true, true);
+  posedBounds = getSkinnedWorldBounds(entity.group);
+  if (!posedBounds.isEmpty()) {
+    const parentScaleY = entity.group.scale.y || 1;
+    model.position.y += (entity.group.position.y - posedBounds.min.y) / parentScaleY;
+  }
+  model.userData.normHeight = AVATAR_HEIGHT;
+  alignHeldWeapon(entity);
 }
 
 function createAvatar(name, color, kind, id, hp, weaponId = state.weaponId) {
@@ -1432,9 +1484,15 @@ function frame(now) {
     updateBots(dt, now);
     syncRemotes(dt, now);
     updateEffects(dt);
-    if (state.playerAvatar?.anim) state.playerAvatar.anim.mixer.update(dt);
+    if (state.playerAvatar?.anim) {
+      state.playerAvatar.anim.mixer.update(dt);
+      alignHeldWeapon(state.playerAvatar);
+    }
     for (const ent of [...state.bots, ...state.remotes.values()]) {
-      if (ent.anim) ent.anim.mixer.update(dt);
+      if (ent.anim) {
+        ent.anim.mixer.update(dt);
+        alignHeldWeapon(ent);
+      }
     }
     state.world.update(dt, now / 1000);
     broadcastState(now);
