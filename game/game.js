@@ -22,6 +22,8 @@ const DASH_DURATION = 0.16;
 const DASH_COOLDOWN = 1.2;
 const DASH_SPEED = 15;
 const SLIDE_DURATION = 0.48;
+// The imported soldier faces +Z; gameplay and the camera use -Z as forward.
+const MODEL_FORWARD_YAW = Math.PI;
 const myId = 'PL-' + Math.random().toString(36).slice(2, 8).toUpperCase();
 const keys = new Set();
 const raycaster = new THREE.Raycaster();
@@ -83,6 +85,9 @@ const state = {
   yaw: 0,
   pitch: 0,
   pos: new THREE.Vector3(0, EYE, 20),
+  thirdPerson: true,
+  playerAvatar: null,
+  playerSpeed: 0,
   eyeHeight: EYE,
   crouching: false,
   slideTimer: 0,
@@ -124,7 +129,6 @@ const activeAvatars = new Set();
 const weaponModelCache = new Map();
 let soldierScene = null;
 let soldierClips = {};
-let soldierRunSpeed = 3.0;
 let muzzleFlash = null;
 let muzzleLight = null;
 let toastTimer = 0;
@@ -206,6 +210,11 @@ function createProceduralWeapon(id) {
   const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.025, 0.29), accentMat);
   rail.position.set(0, 0.09, -0.05);
   group.add(rail);
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.name = 'weapon-muzzle';
+  muzzlePoint.position.set(0, 0, -0.75);
+  group.add(muzzlePoint);
+  group.userData.muzzlePoint = muzzlePoint;
   return group;
 }
 
@@ -217,6 +226,8 @@ function createWeaponAssembly(id) {
   const mount = new THREE.Group();
   mount.rotation.y = Math.PI / 2; // Quaternius props point down +X; character forward is -Z.
   const model = source.clone(true);
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.name = 'weapon-muzzle';
   model.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.userData.sharedGeometry = true;
@@ -234,9 +245,16 @@ function createWeaponAssembly(id) {
     const gripZ = (bounds.min.z + bounds.max.z) * 0.5;
     model.scale.setScalar(scale);
     model.position.set(-gripX * scale, -gripY * scale, -gripZ * scale);
+    muzzlePoint.position.set(
+      (bounds.max.x - gripX) * scale,
+      ((bounds.min.y + bounds.max.y) * 0.5 - gripY) * scale,
+      0
+    );
   }
   mount.add(model);
+  mount.add(muzzlePoint);
   assembly.add(mount);
+  assembly.userData.muzzlePoint = muzzlePoint;
   return assembly;
 }
 
@@ -247,7 +265,12 @@ function attachAvatarWeapon(entity) {
     entity.weaponMount.remove(child);
     disposeObject(child);
   }
-  entity.weaponMount.add(createWeaponAssembly(entity.weaponId));
+  const assembly = createWeaponAssembly(entity.weaponId);
+  // The soldier-facing wrapper turns the rig 180°; counter-rotate the held rifle
+  // so its muzzle continues to point along the game's -Z forward direction.
+  if (entity.soldierVisualRoot) assembly.rotation.y = MODEL_FORWARD_YAW;
+  entity.weaponMount.add(assembly);
+  entity.weaponMuzzle = assembly.userData.muzzlePoint || null;
 }
 
 async function loadWeaponModels() {
@@ -275,10 +298,60 @@ async function loadWeaponModels() {
   if (state.started) buildViewModel();
 }
 
+function attachSoldierModel(entity) {
+  if (!soldierScene || entity.soldierModel) return;
+  const model = cloneSkeleton(soldierScene);
+  model.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.userData.sharedGeometry = true;
+    obj.material = obj.material.clone();
+    if (obj.material.color) obj.material.color.multiply(new THREE.Color(entity.tint));
+    obj.userData.entity = entity;
+  });
+  const box = new THREE.Box3().setFromObject(model);
+  const height = box.max.y - box.min.y;
+  model.userData.normHeight = height;
+  if (height > 0) model.scale.setScalar(1.9 / height);
+  const scaled = new THREE.Box3().setFromObject(model);
+  model.position.y -= scaled.min.y;
+
+  const facingRoot = new THREE.Group();
+  facingRoot.name = 'soldier-facing-root';
+  facingRoot.rotation.y = MODEL_FORWARD_YAW;
+  facingRoot.add(model);
+  entity.group.add(facingRoot);
+  entity.soldierVisualRoot = facingRoot;
+  entity.soldierModel = model;
+
+  const hand = model.getObjectByName('mixamorig:RightHand')
+    || model.getObjectByName('mixamorigRightHand')
+    || model.getObjectByName('RightHand');
+  if (hand) {
+    entity.weaponMount = new THREE.Group();
+    entity.weaponMount.name = 'held-weapon-mount';
+    hand.add(entity.weaponMount);
+    attachAvatarWeapon(entity);
+  }
+  const mixer = new THREE.AnimationMixer(model);
+  const actions = {};
+  for (const [name, clip] of Object.entries(soldierClips)) actions[name] = mixer.clipAction(clip);
+  entity.anim = { mixer, actions, current: null, desired: null, action: null };
+  mixer.addEventListener('finished', ({ action: finished }) => {
+    if (entity.anim.current !== finished || !entity.anim.action) return;
+    finished.fadeOut(0.12);
+    entity.anim.current = null;
+    entity.anim.desired = null;
+    entity.anim.action = null;
+  });
+  entity.procMeshes.forEach((mesh) => { mesh.visible = false; });
+  playClip(entity, 'idle', true, 0);
+}
+
 function createAvatar(name, color, kind, id, hp, weaponId = state.weaponId) {
   const group = new THREE.Group();
   const entity = {
     kind, id, name, hp, maxHp: hp, dead: false, respawnAt: 0, group, weaponId, weaponMount: null,
+    weaponMuzzle: null, procWeaponMuzzle: null, tint: color,
     nextTracer: 0, nextShot: 0
   };
   group.userData.entity = entity;
@@ -313,52 +386,16 @@ function createAvatar(name, color, kind, id, hp, weaponId = state.weaponId) {
   const gun = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.11, 0.62), dark);
   gun.position.set(0.32, 1.2, -0.4);
   group.add(gun);
+  entity.procWeaponMuzzle = new THREE.Object3D();
+  entity.procWeaponMuzzle.position.set(0.32, 1.2, -0.75);
+  group.add(entity.procWeaponMuzzle);
 
   entity.procMeshes = [];
   group.traverse((obj) => {
     if (obj.isMesh) { obj.userData.entity = entity; entity.procMeshes.push(obj); }
   });
 
-  if (soldierScene) {
-    const model = cloneSkeleton(soldierScene);
-    model.traverse((obj) => {
-      if (obj.isMesh) {
-        obj.material = obj.material.clone();
-        if (obj.material.color) obj.material.color.multiply(new THREE.Color(color));
-        obj.userData.entity = entity;
-      }
-    });
-    const box = new THREE.Box3().setFromObject(model);
-    const height = box.max.y - box.min.y;
-    model.userData.normHeight = height;
-    if (height > 0) model.scale.setScalar(1.9 / height);
-    const scaled = new THREE.Box3().setFromObject(model);
-    model.position.y -= scaled.min.y;
-    group.add(model);
-
-    const hand = model.getObjectByName('mixamorig:RightHand')
-      || model.getObjectByName('mixamorigRightHand')
-      || model.getObjectByName('RightHand');
-    if (hand) {
-      entity.weaponMount = new THREE.Group();
-      entity.weaponMount.name = 'held-weapon-mount';
-      hand.add(entity.weaponMount);
-      attachAvatarWeapon(entity);
-    }
-    const mixer = new THREE.AnimationMixer(model);
-    const actions = {};
-    for (const [name, clip] of Object.entries(soldierClips)) actions[name] = mixer.clipAction(clip);
-    entity.anim = { mixer, actions, current: null, desired: null, action: null };
-    mixer.addEventListener('finished', ({ action: finished }) => {
-      if (entity.anim.current !== finished || !entity.anim.action) return;
-      finished.fadeOut(0.12);
-      entity.anim.current = null;
-      entity.anim.desired = null;
-      entity.anim.action = null;
-    });
-    entity.procMeshes.forEach(m => { m.visible = false; });
-    playClip(entity, 'idle', true, 0);
-  }
+  if (soldierScene) attachSoldierModel(entity);
   activeAvatars.add(entity);
   return entity;
 }
@@ -385,11 +422,15 @@ function updateLocomotion(ent, speed) {
   const anim = ent && ent.anim;
   if (!anim || anim.action) return;
   const moving = speed > 0.1;
+  // This GLB has no standalone walk, sprint, or slide clip. Use its in-place
+  // run cycle for movement and scale its playback rate to gameplay speed.
   const name = moving ? (anim.actions.run ? 'run' : (anim.actions.walk ? 'walk' : 'idle')) : 'idle';
   playClip(ent, name, true, 0.16);
   const action = anim.actions[name];
   if (action && moving) {
-    action.timeScale = THREE.MathUtils.clamp(speed / Math.max(0.1, soldierRunSpeed), 0.55, 2.25);
+    // 7.8 units/s is the balanced operative's ordinary run speed. Scale the
+    // available cycle from actual world speed so dash is visibly quicker.
+    action.timeScale = THREE.MathUtils.clamp(speed / 7.8, 0.55, 2.25);
   }
 }
 
@@ -397,20 +438,6 @@ async function loadSoldierModel() {
   try {
     const gltf = await new GLTFLoader().loadAsync('./models/soldier.glb?v=2');
     soldierScene = gltf.scene;
-    const bounds = new THREE.Box3().setFromObject(soldierScene);
-    const height = bounds.max.y - bounds.min.y;
-    const runClip = gltf.animations.find(clip => clip.name.toLowerCase() === 'run');
-    const rootTrack = runClip?.tracks.find(track => /Hips\.position$/i.test(track.name));
-    if (rootTrack && height > 0 && runClip.duration > 0) {
-      const size = rootTrack.getValueSize();
-      const last = rootTrack.values.length - size;
-      const distance = Math.hypot(
-        rootTrack.values[last] - rootTrack.values[0],
-        rootTrack.values[last + 1] - rootTrack.values[1],
-        rootTrack.values[last + 2] - rootTrack.values[2]
-      );
-      soldierRunSpeed = Math.max(0.1, distance / runClip.duration * 1.9 / height);
-    }
     soldierClips = {};
     for (const clip of gltf.animations) {
       const inPlace = clip.clone();
@@ -418,6 +445,7 @@ async function loadSoldierModel() {
       inPlace.tracks = inPlace.tracks.filter(track => !/Hips\.position$/i.test(track.name));
       soldierClips[clip.name.toLowerCase()] = inPlace;
     }
+    activeAvatars.forEach(attachSoldierModel);
     console.info('Arena Ledger: soldier model loaded with', Object.keys(soldierClips).length, 'clips');
   } catch (err) {
     console.warn('Arena Ledger: soldier model unavailable, using procedural bodies.', err);
@@ -471,6 +499,27 @@ function resetPlayer() {
   camera.rotation.set(state.pitch, state.yaw, 0);
 }
 
+function updateFollowCamera(dt) {
+  if (state.thirdPerson) {
+    const offset = new THREE.Vector3(
+      Math.sin(state.yaw) * 4.6 + Math.cos(state.yaw) * 1.3,
+      1.05,
+      Math.cos(state.yaw) * 4.6 - Math.sin(state.yaw) * 1.3
+    );
+    const desired = state.pos.clone().add(offset);
+    if (state.world?.shootables?.length) {
+      raycaster.set(state.pos, offset.clone().normalize());
+      raycaster.far = offset.length();
+      const obstruction = raycaster.intersectObjects(state.world.shootables, false)[0];
+      if (obstruction) desired.copy(state.pos).addScaledVector(offset.normalize(), Math.max(0.65, obstruction.distance - 0.3));
+    }
+    camera.position.lerp(desired, Math.min(1, dt * 14));
+  } else {
+    camera.position.copy(state.pos);
+  }
+  camera.rotation.set(state.pitch, state.yaw, 0);
+}
+
 function setBotDestination(bot, target) {
   const groundY = state.world.groundHeight ?? 0;
   bot.waypoint.copy(target);
@@ -517,12 +566,22 @@ function spawnBots(count) {
 
 function setupWorld(mapId) {
   if (state.world) state.world.dispose();
+  if (state.playerAvatar) {
+    activeAvatars.delete(state.playerAvatar);
+    scene.remove(state.playerAvatar.group);
+    disposeObject(state.playerAvatar.group);
+    state.playerAvatar = null;
+  }
   state.bots.forEach((bot) => { activeAvatars.delete(bot); scene.remove(bot.group); disposeObject(bot.group); });
   state.bots.length = 0;
   state.remotes.forEach((r) => { activeAvatars.delete(r); scene.remove(r.group); disposeObject(r.group); });
   state.remotes.clear();
   state.world = getMap(mapId).build(scene);
   resetPlayer();
+  const character = characterById(state.charId);
+  state.playerAvatar = createAvatar(state.callsign, character.color, 'local', myId, character.hp, state.weaponId);
+  state.playerAvatar.group.visible = state.thirdPerson;
+  scene.add(state.playerAvatar.group);
   spawnBots(state.onlineMatch ? 0 : 4);
   $('hud-map').textContent = getMap(mapId).name;
 }
@@ -544,6 +603,7 @@ function buildViewModel() {
   muzzleLight.position.copy(muzzleFlash.position);
   viewModel.add(muzzleLight);
   viewModel.position.set(0.29, -0.25, -0.56);
+  viewModel.visible = !state.thirdPerson;
   viewScene.add(viewModel);
 }
 
@@ -554,6 +614,10 @@ function selectWeapon(id) {
   state.ammo = w.magazine;
   state.reloading = 0;
   state.nextFire = performance.now() + 180;
+  if (state.playerAvatar) {
+    state.playerAvatar.weaponId = id;
+    attachAvatarWeapon(state.playerAvatar);
+  }
   buildViewModel();
   addFeed('EQUIPPED ' + w.name);
 }
@@ -562,6 +626,7 @@ function startReload() {
   const w = weaponById(state.weaponId);
   if (!state.started || state.dead || state.reloading > 0 || state.ammo >= w.magazine) return;
   state.reloading = w.reload;
+  if (state.playerAvatar) playClip(state.playerAvatar, state.playerSpeed > 0.1 ? 'reloadwalk' : 'reload');
 }
 
 function avatarTargets() {
@@ -608,7 +673,17 @@ function spawnExplosion(point, color) {
   state.effects.push({ obj: mesh, ttl: 0.38, max: 0.38, kind: 'boom' });
 }
 
+function avatarMuzzleWorld(entity) {
+  const point = entity?.weaponMuzzle || entity?.procWeaponMuzzle;
+  if (point) {
+    point.updateWorldMatrix(true, false);
+    return point.getWorldPosition(new THREE.Vector3());
+  }
+  return entity ? entity.group.position.clone().setY(1.25) : camera.position.clone();
+}
+
 function muzzleWorld() {
+  if (state.thirdPerson) return avatarMuzzleWorld(state.playerAvatar);
   camera.updateMatrixWorld();
   const w = weaponById(state.weaponId);
   return camera.localToWorld(new THREE.Vector3(0.29, -0.24, -0.56 - (w.visualLength || 0.95) * 0.62));
@@ -650,6 +725,7 @@ function attemptFire(now) {
   state.nextFire = now + 60000 / w.rpm;
   state.recoil = 1;
   state.muzzle = 1;
+  if (state.playerAvatar) playClip(state.playerAvatar, state.playerSpeed > 0.1 ? 'shootwalk' : 'shoot');
 
   const origin = camera.position.clone();
   const q = camera.quaternion.clone();
@@ -832,6 +908,7 @@ function updatePlayer(dt, now) {
 
   const char = characterById(state.charId);
   const groundY = state.world.groundHeight ?? 0;
+  const previousX = state.pos.x, previousZ = state.pos.z;
   const wasCrouching = state.crouching;
   state.crouching = keys.has('ShiftLeft') || keys.has('ShiftRight');
   const feetBeforeStance = state.pos.y - state.eyeHeight;
@@ -888,8 +965,16 @@ function updatePlayer(dt, now) {
   if (feet <= groundY) { feet = groundY; state.velY = 0; state.grounded = true; }
   state.pos.y = feet + state.eyeHeight;
 
-  camera.position.copy(state.pos);
-  camera.rotation.set(state.pitch, state.yaw, 0);
+  state.playerSpeed = Math.hypot(state.pos.x - previousX, state.pos.z - previousZ) / Math.max(dt, 0.001);
+  if (state.playerAvatar) {
+    const avatar = state.playerAvatar;
+    avatar.group.position.set(state.pos.x, state.pos.y - state.eyeHeight, state.pos.z);
+    avatar.group.rotation.y = state.yaw;
+    avatar.group.scale.y = state.crouching ? 0.78 : 1;
+    avatar.group.visible = state.thirdPerson;
+    updateLocomotion(avatar, state.playerSpeed);
+  }
+  updateFollowCamera(dt);
 
   if (state.reloading > 0) {
     state.reloading -= dt;
@@ -962,8 +1047,8 @@ function updateBots(dt, now) {
     if (distW > 0 && toPlayer.length() < 27 && now >= bot.nextShot &&
         hasLineOfSight(pos.clone().setY(1.25), camera.position)) {
       bot.nextShot = now + 2600 + Math.random() * 2200;
-      playClip(bot, 'shoot');
-      spawnTracer(pos.clone().setY(1.25), camera.position.clone(), colorFromId(bot.id));
+      playClip(bot, horizontalSpeed > 0.1 && bot.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
+      spawnTracer(avatarMuzzleWorld(bot), camera.position.clone(), colorFromId(bot.id));
       state.damageFlash = Math.min(1, state.damageFlash + 0.45);
       state.hp = Math.max(0, state.hp - (5 + Math.floor(Math.random() * 6)));
       if (state.hp <= 0) killPlayer();
@@ -1025,8 +1110,8 @@ function syncRemotes(dt, now) {
     }
     if (s.shooting && now > remote.nextTracer) {
       remote.nextTracer = now + 190;
-      playClip(remote, 'shoot');
-      spawnTracer(remote.group.position.clone().setY(1.25), camera.position.clone(), colorFromId(s.id));
+      playClip(remote, remoteSpeed > 0.1 && remote.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
+      spawnTracer(avatarMuzzleWorld(remote), camera.position.clone(), colorFromId(s.id));
     }
   }
   for (const [id, remote] of state.remotes) {
@@ -1252,6 +1337,13 @@ function beginMatch(online) {
   updateHUD();
 }
 
+function toggleCameraMode() {
+  state.thirdPerson = !state.thirdPerson;
+  if (state.playerAvatar) state.playerAvatar.group.visible = state.thirdPerson;
+  if (viewModel) viewModel.visible = !state.thirdPerson;
+  addFeed(state.thirdPerson ? 'THIRD-PERSON FOLLOW' : 'FIRST-PERSON VIEW');
+}
+
 function startPractice() {
   if (state.queueing) cancelQueue('PRACTICE MODE');
   state.roomId = 'local-practice';
@@ -1267,6 +1359,7 @@ document.addEventListener('keydown', (e) => {
   if (!state.started) return;
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyE' && !e.repeat) startDash();
+  if (e.code === 'KeyV' && !e.repeat) toggleCameraMode();
   if (e.code.startsWith('Digit')) {
     const index = Number(e.code.slice(5)) - 1;
     const unlocked = WEAPONS.filter((w) => w.level <= state.level);
@@ -1339,6 +1432,7 @@ function frame(now) {
     updateBots(dt, now);
     syncRemotes(dt, now);
     updateEffects(dt);
+    if (state.playerAvatar?.anim) state.playerAvatar.anim.mixer.update(dt);
     for (const ent of [...state.bots, ...state.remotes.values()]) {
       if (ent.anim) ent.anim.mixer.update(dt);
     }
@@ -1376,5 +1470,5 @@ loadWeaponModels();
 updateQueueUI(1);
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, joinGame, beginMatch, countQueuePlayers, canStartMatch, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, joinGame, beginMatch, countQueuePlayers, canStartMatch, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
 requestAnimationFrame(frame);
