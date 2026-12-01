@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0a0e13" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=13" />
+  <link rel="stylesheet" href="./style.css?v=14" />
   <script type="importmap">
   {
     "imports": {
@@ -32,6 +32,11 @@
       <div class="combat-stats"><div><small>ELIMINATIONS</small><strong id="hud-kills">0</strong></div><div class="token-stat"><small>DEMO TOKENS</small><strong id="hud-tokens">5.0</strong></div></div>
       <div id="kill-feed" class="kill-feed" aria-live="polite"></div>
       <div id="net-status" class="net-status">PRACTICE · LOCAL BOTS</div>
+    </section>
+
+    <section id="match-clock" class="hud-card match-clock" aria-label="Match countdown">
+      <small class="match-clock-label">TIME REMAINING</small>
+      <strong id="hud-time">01:00</strong>
     </section>
 
     <div id="crosshair" aria-hidden="true"><i class="ch top"></i><i class="ch bottom"></i><i class="ch left"></i><i class="ch right"></i><i class="ch dot"></i></div>
@@ -118,6 +123,16 @@
   </div>
 </div>
 
-  <script type="module" src="./game.js?v=13"></script>
+  <div id="match-end-overlay" class="hidden">
+    <section class="match-end-box" role="dialog" aria-modal="true" aria-labelledby="match-end-title">
+      <span class="match-end-kicker">ROUND COMPLETE</span>
+      <h2 id="match-end-title">TIME UP</h2>
+      <p>The 60-second round has ended.</p>
+      <div class="match-end-stat"><span>ELIMINATIONS</span><strong id="match-end-kills">0</strong></div>
+      <button id="match-end-return-btn" type="button">RETURN TO LOBBY</button>
+    </section>
+  </div>
+
+  <script type="module" src="./game.js?v=14"></script>
 </body>
 </html>

@@ -22,6 +22,7 @@ const DASH_DURATION = 0.16;
 const DASH_COOLDOWN = 1.2;
 const DASH_SPEED = 15;
 const SLIDE_DURATION = 0.48;
+const MATCH_DURATION_MS = 60_000;
 // The imported soldier faces +Z; gameplay and the camera use -Z as forward.
 const MODEL_FORWARD_YAW = Math.PI;
 const AVATAR_HEIGHT = 1.9;
@@ -70,6 +71,8 @@ viewScene.add(viewSun);
 /* -------------------------------- state ---------------------------------- */
 const state = {
   started: false,
+  roundEnded: false,
+  roundEndsAt: 0,
   mapId: MAPS[0].id,
   charId: 'marine',
   weaponId: 'carbine',
@@ -1051,11 +1054,38 @@ function killPlayer() {
 }
 
 function completeRespawn() {
-  if (!state.dead) return;
+  if (!state.started || !state.dead) return;
   if (!state.autoRespawn && state.tokens < AUTO_RESPAWN_MINIMUM) return;
   resetPlayer();
   $('respawn-overlay').classList.add('hidden');
   $('resume-overlay').classList.toggle('hidden', document.pointerLockElement === canvas);
+}
+
+function endMatch(now = performance.now()) {
+  if (!state.started || state.roundEnded) return;
+  state.started = false;
+  state.roundEnded = true;
+  state.shooting = false;
+  state.dashTimer = 0;
+  state.slideTimer = 0;
+  keys.clear();
+  if (document.pointerLockElement) document.exitPointerLock();
+
+  $('hud-time').textContent = '00:00';
+  $('match-clock').classList.remove('urgent');
+  $('respawn-overlay').classList.add('hidden');
+  $('resume-overlay').classList.add('hidden');
+  $('match-end-kills').textContent = String(state.kills);
+  $('match-end-overlay').classList.remove('hidden');
+
+  if (state.netReady) {
+    broadcastState(now, true);
+    clearNetworkListeners();
+    if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
+  }
+  state.netReady = false;
+  state.queueing = false;
+  state.remoteStates = [];
 }
 
 function returnToLobby() {
@@ -1067,6 +1097,8 @@ function returnToLobby() {
   state.queueing = false;
   state.autoRespawn = false;
   state.started = false;
+  state.roundEnded = false;
+  state.roundEndsAt = 0;
   state.dead = false;
   state.hitDirectionTimer = 0;
   state.remoteStates = [];
@@ -1383,11 +1415,15 @@ function updateEffects(dt) {
 }
 
 /* ------------------------------ HUD updates ------------------------------- */
-function updateHUD() {
-  if (!state.started) return;
+function updateHUD(now = performance.now()) {
+  if (!state.started && !state.roundEnded) return;
   const w = weaponById(state.weaponId);
   const char = characterById(state.charId);
   const progress = levelProgress(state.xp, state.level);
+  const secondsLeft = Math.ceil(Math.max(0, state.roundEndsAt - now) / 1000);
+  const shownSeconds = state.roundEnded ? 0 : secondsLeft;
+  $('hud-time').textContent = `${String(Math.floor(shownSeconds / 60)).padStart(2, '0')}:${String(shownSeconds % 60).padStart(2, '0')}`;
+  $('match-clock').classList.toggle('urgent', shownSeconds > 0 && shownSeconds <= 10);
 
   $('hud-level').textContent = `LVL ${state.level}` + (state.level === 3 ? ' · MAX' : '');
   $('hud-xp-text').textContent = progress.mastery
@@ -1416,7 +1452,9 @@ function updateHUD() {
   hitDirection.classList.toggle('on', state.hitDirectionTimer > 0 && !state.dead);
 
   const netStatus = $('net-status');
-  netStatus.textContent = state.onlineMatch
+  netStatus.textContent = state.roundEnded
+    ? `ROUND COMPLETE · ${state.onlineMatch ? 'ONLINE' : 'PRACTICE'}`
+    : state.onlineMatch
     ? `NETWORK · ${state.remotes.size + 1} PLAYER(S) · ${state.roomId}`
     : 'PRACTICE · LOCAL BOTS';
   netStatus.classList.toggle('offline', !state.netReady);
@@ -1453,8 +1491,8 @@ function handleIncomingHit(hit) {
 }
 
 /* -------------------------------- networking ------------------------------ */
-function broadcastState(now) {
-  if (!state.netReady || (!state.queueing && !state.started) || now - state.lastBroadcast < 100) return;
+function broadcastState(now, force = false) {
+  if (!state.netReady || (!state.queueing && !state.started && !state.roundEnded) || (!force && now - state.lastBroadcast < 100)) return;
   const net = window.ArenaNet;
   if (!net || typeof net.broadcast !== 'function') return;
   state.lastBroadcast = now;
@@ -1526,7 +1564,7 @@ function cancelQueue(message = 'QUEUE CANCELLED') {
 
 async function joinGame() {
   if (state.queueing) { cancelQueue(); return; }
-  if (state.started) return;
+  if (state.started || state.roundEnded) return;
   const net = window.ArenaNet;
   if (!net || typeof net.join !== 'function') {
     $('queue-status').textContent = 'NETWORK UNAVAILABLE';
@@ -1574,7 +1612,7 @@ async function joinGame() {
 }
 
 function beginMatch(online) {
-  if (state.started) return;
+  if (state.started || state.roundEnded) return;
   state.queueing = false;
   state.onlineMatch = !!online;
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
@@ -1582,8 +1620,11 @@ function beginMatch(online) {
   state.matchId = 'arena-' + Date.now().toString(36);
   setupWorld(state.mapId);
   state.started = true;
+  state.roundEnded = false;
+  state.roundEndsAt = performance.now() + MATCH_DURATION_MS;
   $('start-screen').classList.add('hidden');
   $('hud').classList.remove('hidden');
+  $('match-end-overlay').classList.add('hidden');
   $('hud-room').textContent = state.roomId;
   buildViewModel();
   addFeed((online ? 'QUEUE READY · ' : 'PRACTICE STARTED · ') + getMap(state.mapId).name);
@@ -1610,8 +1651,8 @@ function startPractice() {
 /* ---------------------------------- start --------------------------------- */
 /* ---------------------------------- inputs -------------------------------- */
 document.addEventListener('keydown', (e) => {
-  keys.add(e.code);
   if (!state.started) return;
+  keys.add(e.code);
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyE' && !e.repeat) startDash();
   if (e.code === 'KeyV' && !e.repeat) toggleCameraMode();
@@ -1666,12 +1707,15 @@ $('practice-btn').addEventListener('click', startPractice);
 $('respawn-btn').addEventListener('click', completeRespawn);
 $('topup-btn').addEventListener('click', topUpForRespawn);
 $('return-btn').addEventListener('click', returnToLobby);
+$('match-end-return-btn').addEventListener('click', returnToLobby);
 
 /* -------------------------------- main loop ------------------------------- */
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min((now - clock.last) / 1000, 0.05);
   clock.last = now;
+
+  if (state.started && now >= state.roundEndsAt) endMatch(now);
 
   if (state.queueing) {
     updateQueueUI(countQueuePlayers(state.remoteStates, myId));
@@ -1715,7 +1759,7 @@ function frame(now) {
   }
   if (muzzleLight) muzzleLight.intensity = state.muzzle * 3.2;
 
-  updateHUD();
+  updateHUD(now);
   renderer.clear();
   renderer.render(scene, camera);
   renderer.clearDepth();
@@ -1732,5 +1776,5 @@ loadWeaponModels();
 updateQueueUI(1);
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, joinGame, beginMatch, countQueuePlayers, canStartMatch, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, beginMatch, countQueuePlayers, canStartMatch, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
 requestAnimationFrame(frame);
