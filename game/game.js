@@ -282,6 +282,21 @@ function getSkinnedWorldBounds(root) {
   return bounds;
 }
 
+function alignAvatarFeet(entity) {
+  if (!entity?.soldierModel) return;
+  entity.group.updateWorldMatrix(true, true);
+  const bounds = getSkinnedWorldBounds(entity.group);
+  if (bounds.isEmpty()) return;
+
+  // Leg clips can lift or sink the posed mesh even when the gameplay root is
+  // grounded. Keep the lowest skinned point level with that root each frame.
+  const parentScaleY = entity.group.scale.y || 1;
+  const correction = (entity.group.position.y - bounds.min.y) / parentScaleY;
+  if (Math.abs(correction) < 0.001) return;
+  entity.soldierModel.position.y += correction;
+  entity.group.updateWorldMatrix(true, true);
+}
+
 function alignHeldWeapon(entity) {
   const mount = entity.weaponMount;
   const hand = mount?.parent;
@@ -1201,7 +1216,13 @@ function updatePlayer(dt, now) {
   if (keys.has('Space') && state.grounded) { state.velY = 5.2; state.grounded = false; }
   state.velY -= 15 * dt;
   let feet = state.pos.y - state.eyeHeight + state.velY * dt;
-  if (feet <= groundY) { feet = groundY; state.velY = 0; state.grounded = true; }
+  if (feet <= groundY) {
+    feet = groundY;
+    state.velY = 0;
+    state.grounded = true;
+  } else {
+    state.grounded = false;
+  }
   state.pos.y = feet + state.eyeHeight;
 
   state.playerSpeed = Math.hypot(state.pos.x - previousX, state.pos.z - previousZ) / Math.max(dt, 0.001);
@@ -1734,11 +1755,13 @@ function frame(now) {
     updateEffects(dt);
     if (state.playerAvatar?.anim) {
       state.playerAvatar.anim.mixer.update(dt);
+      alignAvatarFeet(state.playerAvatar);
       alignHeldWeapon(state.playerAvatar);
     }
     for (const ent of [...state.bots, ...state.remotes.values()]) {
       if (ent.anim) {
         ent.anim.mixer.update(dt);
+        alignAvatarFeet(ent);
         alignHeldWeapon(ent);
       }
     }
