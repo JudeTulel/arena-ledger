@@ -22,7 +22,7 @@ const DASH_DURATION = 0.16;
 const DASH_COOLDOWN = 1.2;
 const DASH_SPEED = 15;
 const SLIDE_DURATION = 0.48;
-const MATCH_DURATION_MS = 60_000;
+const MATCH_DURATION_MS = 120_000;
 // The imported soldier faces +Z; gameplay and the camera use -Z as forward.
 const MODEL_FORWARD_YAW = Math.PI;
 const AVATAR_HEIGHT = 1.9;
