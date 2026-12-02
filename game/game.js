@@ -22,7 +22,7 @@ const DASH_DURATION = 0.16;
 const DASH_COOLDOWN = 1.2;
 const DASH_SPEED = 15;
 const SLIDE_DURATION = 0.48;
-const MATCH_DURATION_MS = 120_000;
+const MATCH_DURATION_MS = 60_000;
 // The imported soldier faces +Z; gameplay and the camera use -Z as forward.
 const MODEL_FORWARD_YAW = Math.PI;
 const AVATAR_HEIGHT = 1.9;
@@ -69,6 +69,14 @@ viewScene.add(new THREE.HemisphereLight(0xffffff, 0x3b4a5a, 1.5));
 const viewSun = new THREE.DirectionalLight(0xffffff, 1.7);
 viewSun.position.set(2, 3, 4);
 viewScene.add(viewSun);
+// The lobby is a separate render scene so the arena world stays untouched.
+const lobbyScene = new THREE.Scene();
+lobbyScene.background = new THREE.Color(0x111715);
+lobbyScene.fog = new THREE.FogExp2(0x111715, 0.022);
+const lobbyCamera = new THREE.PerspectiveCamera(31, window.innerWidth / window.innerHeight, 0.1, 100);
+lobbyCamera.position.set(0, 2.55, 10.5);
+lobbyCamera.lookAt(0, 1.05, 0);
+let lobbyAccentLight = null;
 
 /* -------------------------------- state ---------------------------------- */
 const state = {
@@ -137,6 +145,7 @@ const state = {
 
 let viewModel = null;
 const activeAvatars = new Set();
+const lobbyPreviews = [];
 const weaponModelCache = new Map();
 let soldierScene = null;
 let soldierClips = {};
@@ -241,53 +250,58 @@ function requestLock() {
 
 /* --------------------------- selection screens ---------------------------- */
 function renderMapCards() {
-  const host = $('map-list');
-  host.innerHTML = '';
-  MAPS.forEach((map) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'option' + (state.mapId === map.id ? ' selected' : '');
-    btn.innerHTML =
-      `<div class="option-title"><span class="swatch" style="background:${map.accent};color:${map.accent}"></span>${map.name}</div>` +
-      `<div class="option-tag">${map.tag}</div><div class="option-sub">${map.blurb}</div>`;
-    btn.addEventListener('click', () => { state.mapId = map.id; renderMapCards(); });
-    host.appendChild(btn);
-  });
+  const select = $('map-select');
+  if (!select) return;
+  if (!select.options.length) {
+    MAPS.forEach((map) => {
+      const option = document.createElement('option');
+      option.value = map.id;
+      option.textContent = map.name;
+      select.appendChild(option);
+    });
+  }
+  select.value = state.mapId;
+  const map = getMap(state.mapId);
+  $('map-summary').textContent = `${map.tag} · ${map.blurb}`;
+  $('start-screen').style.setProperty('--arena-accent', map.accent);
+  if (lobbyAccentLight) lobbyAccentLight.color.set(map.accent);
 }
 
 function renderCharacterCards() {
-  const host = $('char-list');
-  host.innerHTML = '';
-  CHARACTERS.forEach((char) => {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'option' + (state.charId === char.id ? ' selected' : '');
-    btn.innerHTML =
-      `<div class="option-title"><span class="swatch" style="background:${cssColor(char.color)};color:${cssColor(char.color)}"></span>${char.name}</div>` +
-      `<div class="option-sub">${char.blurb}</div>` +
-      `<div class="option-stats"><span>HP <b>${char.hp}</b></span><span>SPD <b>${char.speed.toFixed(1)}</b></span></div>`;
-    btn.addEventListener('click', () => { state.charId = char.id; renderCharacterCards(); });
-    host.appendChild(btn);
-  });
+  const select = $('char-select');
+  if (!select) return;
+  if (!select.options.length) {
+    CHARACTERS.forEach((char) => {
+      const option = document.createElement('option');
+      option.value = char.id;
+      option.textContent = char.name;
+      select.appendChild(option);
+    });
+  }
+  select.value = state.charId;
+  const char = characterById(state.charId);
+  $('char-summary').textContent = `${char.blurb} · ${char.hp} HP · ${char.speed.toFixed(1)} SPD`;
+  $('selected-operator').textContent = char.name;
+  $('selected-operator-role').textContent = `${char.hp} HP · ${char.speed.toFixed(1)} SPEED`;
+  updateLobbyPreviewLayout();
 }
 
 function renderWeaponCards() {
-  const host = $('weapon-list');
-  host.innerHTML = '';
+  const select = $('weapon-select');
+  if (!select) return;
+  select.innerHTML = '';
   $('unlock-hint').textContent = state.level >= 3 ? 'ALL UNLOCKED' : `LEVEL ${state.level} UNLOCKS`;
   WEAPONS.forEach((w) => {
     const locked = w.level > state.level;
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'option' + (state.weaponId === w.id ? ' selected' : '') + (locked ? ' locked' : '');
-    btn.innerHTML =
-      `<div class="option-title"><span class="swatch" style="background:${cssColor(w.color)};color:${cssColor(w.color)}"></span>${w.name}</div>` +
-      `<div class="option-tag">${locked ? `<span class="lock-badge">LVL ${w.level} LOCKED</span>` : (w.auto ? 'AUTO' : 'SEMI')}</div>` +
-      `<div class="option-sub">${w.blurb}</div>` +
-      `<div class="option-stats"><span>DMG <b>${w.damage}</b></span><span>RPM <b>${w.rpm}</b></span><span>MAG <b>${w.magazine}</b></span><span>SPREAD <b>${(w.spread * 100).toFixed(1)}</b></span></div>`;
-    if (!locked) btn.addEventListener('click', () => { state.weaponId = w.id; renderWeaponCards(); });
-    host.appendChild(btn);
+    const option = document.createElement('option');
+    option.value = w.id;
+    option.disabled = locked;
+    option.textContent = locked ? `${w.name} · LVL ${w.level} LOCKED` : `${w.name} · ${w.auto ? 'AUTO' : 'SEMI'}`;
+    select.appendChild(option);
   });
+  select.value = state.weaponId;
+  const weapon = weaponById(state.weaponId);
+  $('weapon-summary').textContent = `${weapon.blurb} · ${weapon.damage} DMG · ${weapon.magazine} rounds`;
 }
 
 /* -------------------------------- avatars --------------------------------- */
@@ -626,6 +640,7 @@ async function loadSoldierModel() {
   } catch (err) {
     console.warn('Arena Ledger: soldier model unavailable, using procedural bodies.', err);
   }
+  if (!state.started) createLobbyPreviews();
 }
 
 function colorFromId(id) {
@@ -642,6 +657,95 @@ function disposeObject(obj) {
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       mats.forEach((m) => m.dispose());
     }
+  });
+}
+
+function buildLobbyStage() {
+  lobbyScene.add(new THREE.HemisphereLight(0xd1e4dc, 0x151b1a, 1.55));
+  const key = new THREE.DirectionalLight(0xe8f1e7, 2.1);
+  key.position.set(-3.5, 7, 6);
+  lobbyScene.add(key);
+  const rim = new THREE.DirectionalLight(0x6bb3d0, 2.4);
+  rim.position.set(4, 4, -4);
+  lobbyScene.add(rim);
+  lobbyAccentLight = new THREE.PointLight(0xd8ff44, 18, 11, 2);
+  lobbyAccentLight.position.set(0, 1.8, 1.3);
+  lobbyScene.add(lobbyAccentLight);
+
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(100, 100),
+    new THREE.MeshStandardMaterial({ color: 0x151a18, roughness: 0.83, metalness: 0.18 })
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.y = -0.11;
+  lobbyScene.add(floor);
+  const grid = new THREE.GridHelper(80, 52, 0x40534a, 0x26312c);
+  grid.position.y = -0.095;
+  const gridMaterials = Array.isArray(grid.material) ? grid.material : [grid.material];
+  gridMaterials.forEach((material) => {
+    material.transparent = true;
+    material.opacity = 0.22;
+  });
+  lobbyScene.add(grid);
+
+  [-1.68, 0, 1.68].forEach((x, index) => {
+    const podium = new THREE.Mesh(
+      new THREE.CylinderGeometry(index === 1 ? 0.78 : 0.68, index === 1 ? 0.84 : 0.74, 0.18, 48),
+      new THREE.MeshStandardMaterial({ color: 0x222a26, roughness: 0.42, metalness: 0.66 })
+    );
+    podium.position.set(x, 0, 0.05);
+    lobbyScene.add(podium);
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(index === 1 ? 0.72 : 0.62, 0.018, 7, 64),
+      new THREE.MeshBasicMaterial({ color: 0xd8ff44, transparent: true, opacity: index === 1 ? 0.8 : 0.36 })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.position.set(x, 0.098, 0.05);
+    lobbyScene.add(ring);
+  });
+  const backdropRing = new THREE.Mesh(
+    new THREE.TorusGeometry(4.3, 0.025, 6, 96),
+    new THREE.MeshBasicMaterial({ color: 0x91a89e, transparent: true, opacity: 0.2 })
+  );
+  backdropRing.position.set(0, 2.9, -2.4);
+  lobbyScene.add(backdropRing);
+}
+function clearLobbyPreviews() {
+  lobbyPreviews.forEach((entity) => {
+    stopEntitySounds(entity);
+    activeAvatars.delete(entity);
+    lobbyScene.remove(entity.group);
+    disposeObject(entity.group);
+  });
+  lobbyPreviews.length = 0;
+}
+function createLobbyPreviews() {
+  clearLobbyPreviews();
+  CHARACTERS.forEach((character) => {
+    const entity = createAvatar(character.name, character.color, 'lobby', 'lobby-' + character.id, character.hp, 'carbine');
+    entity.group.position.set(0, 0.1, 0.05);
+    entity.group.rotation.y = Math.PI;
+    lobbyScene.add(entity.group);
+    lobbyPreviews.push(entity);
+  });
+  updateLobbyPreviewLayout();
+}
+function updateLobbyPreviewLayout() {
+  if (!lobbyPreviews.length) return;
+  const selectedIndex = Math.max(0, CHARACTERS.findIndex((character) => character.id === state.charId));
+  const selected = lobbyPreviews.find((entity) => entity.id === 'lobby-' + state.charId);
+  if (selected) {
+    selected.group.position.x = THREE.MathUtils.lerp(selected.group.position.x, 0, 0.18);
+    selected.group.position.z = -0.16;
+    selected.group.scale.setScalar(1.06);
+  }
+  let side = 0;
+  lobbyPreviews.forEach((entity, index) => {
+    if (index === selectedIndex) return;
+    const x = side++ === 0 ? -1.72 : 1.72;
+    entity.group.position.x = THREE.MathUtils.lerp(entity.group.position.x, x, 0.18);
+    entity.group.position.z = 0.17;
+    entity.group.scale.setScalar(0.91);
   });
 }
 
@@ -797,8 +901,11 @@ function selectWeapon(id) {
     state.playerAvatar.weaponId = id;
     attachAvatarWeapon(state.playerAvatar);
   }
-  buildViewModel();
-  addFeed('EQUIPPED ' + w.name);
+  renderWeaponCards();
+  if (state.started) {
+    buildViewModel();
+    addFeed('EQUIPPED ' + w.name);
+  }
 }
 
 function startReload() {
@@ -1236,6 +1343,7 @@ function returnToLobby() {
   $('resume-overlay').classList.add('hidden');
   $('hud').classList.add('hidden');
   $('start-screen').classList.remove('hidden');
+  createLobbyPreviews();
   updateQueueUI(1);
 }
 
@@ -1678,7 +1786,7 @@ function updateQueueUI(count) {
   $('queue-room').textContent = `ROOM · ${state.roomId.toUpperCase()}`;
   $('join-btn').innerHTML = state.queueing
     ? '<span class="join-glyph">×</span> CANCEL SEARCH'
-    : '<span class="join-glyph">▶</span> JOIN GAME';
+    : '<span class="join-glyph">▶</span> FIND MATCH';
   $('join-btn').disabled = false;
   if (state.queueing) {
     $('queue-status').textContent = `IN QUEUE · ${visibleCount} / ${MIN_QUEUE_PLAYERS}`;
@@ -1720,7 +1828,7 @@ function cancelQueue(message = 'QUEUE CANCELLED') {
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
   updateQueueUI(1);
   $('queue-status').textContent = message;
-  $('queue-detail').textContent = 'Choose Join Game to search again, or practice against bots.';
+  $('queue-detail').textContent = 'Choose Find Match to search again, or practice against bots.';
 }
 
 async function joinGame() {
@@ -1779,6 +1887,7 @@ function beginMatch(online) {
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
   state.level = levelForXp(state.xp);
   state.matchId = 'arena-' + Date.now().toString(36);
+  clearLobbyPreviews();
   setupWorld(state.mapId);
   state.started = true;
   state.roundEnded = false;
@@ -1807,6 +1916,124 @@ function startPractice() {
   state.netReady = false;
   state.remoteStates = [];
   beginMatch(false);
+}
+
+let walletActionBusy = false;
+function setWalletStatus(message, tone = '') {
+  const status = $('wallet-status');
+  status.textContent = message;
+  status.className = 'wallet-status' + (tone ? ' ' + tone : '');
+}
+function refreshRealmActionState() {
+  const wallet = window.ArenaWallet;
+  const connected = !!(wallet && wallet.isConnected());
+  const credits = Number($('realm-credits').textContent);
+  const poolGnot = Number($('realm-pool').textContent);
+  const requested = Number($('claim-credits').value);
+  const poolCoversClaim = Number.isFinite(poolGnot) && poolGnot >= (requested / 100) * 0.001;
+  $('realm-join-btn').disabled = !connected || walletActionBusy;
+  $('realm-claim-btn').disabled = !connected || walletActionBusy || !Number.isInteger(requested) ||
+    requested < 100 || requested > 1000 || requested % 100 !== 0 || credits < requested || !poolCoversClaim;
+  const connectButton = $('wallet-connect-btn');
+  connectButton.textContent = connected ? `ADENA · ${wallet.getShortAddress()}` : 'CONNECT ADENA';
+  connectButton.disabled = walletActionBusy;
+}
+async function refreshRealmPanel() {
+  const wallet = window.ArenaWallet;
+  if (!wallet) {
+    setWalletStatus('Adena integration did not load. Reload the game and try again.', 'error');
+    refreshRealmActionState();
+    return;
+  }
+  try {
+    const realm = await wallet.status();
+    $('realm-players').textContent = String(realm.players);
+    $('realm-runs').textContent = String(realm.runs);
+    $('realm-pool').textContent = Number(realm.poolGnot).toFixed(6);
+    $('realm-credits').textContent = realm.credits == null ? '—' : String(realm.credits);
+    if (realm.address) {
+      $('wallet-address').textContent = 'CONNECTED · ' + wallet.getShortAddress();
+      setWalletStatus(`${realm.network} · ${realm.chainId} · realm data live`, 'success');
+    } else {
+      $('wallet-address').textContent = 'WALLET DISCONNECTED';
+      setWalletStatus('Live Onyx realm · connect Adena to view your credits.');
+    }
+  } catch (error) {
+    $('realm-players').textContent = '—';
+    $('realm-runs').textContent = '—';
+    $('realm-pool').textContent = '—';
+    $('realm-credits').textContent = '—';
+    setWalletStatus('Could not read the Aim Ledger realm: ' + (error.message || String(error)), 'error');
+  }
+  refreshRealmActionState();
+}
+async function connectAdena() {
+  const wallet = window.ArenaWallet;
+  if (!wallet) {
+    setWalletStatus('Wallet integration unavailable. Reload the game and try again.', 'error');
+    return;
+  }
+  walletActionBusy = true;
+  $('wallet-connect-btn').textContent = 'CONNECTING…';
+  $('wallet-connect-btn').disabled = true;
+  setWalletStatus('Approve the Arena Ledger connection in Adena.');
+  try {
+    const result = await wallet.connect();
+    if (!result.ok) {
+      $('wallet-address').textContent = 'WALLET DISCONNECTED';
+      setWalletStatus(result.error, 'error');
+      return;
+    }
+    $('wallet-address').textContent = 'CONNECTED · ' + result.shortAddress;
+    setWalletStatus('Wallet linked. Checking the live Onyx realm…', 'success');
+    await refreshRealmPanel();
+  } catch (error) {
+    setWalletStatus(error.message || String(error), 'error');
+  } finally {
+    walletActionBusy = false;
+    refreshRealmActionState();
+  }
+}
+async function joinAimLedgerRealm() {
+  const wallet = window.ArenaWallet;
+  if (!wallet || !wallet.isConnected() || walletActionBusy) return;
+  walletActionBusy = true;
+  refreshRealmActionState();
+  setWalletStatus('Approve the free Join transaction in Adena.');
+  try {
+    const result = await wallet.join();
+    if (!result.ok) setWalletStatus(result.error, 'error');
+    else {
+      await refreshRealmPanel();
+      setWalletStatus('Realm Join completed' + (result.txHash ? ' · ' + result.txHash.slice(0, 10) : '') + '.', 'success');
+    }
+  } finally {
+    walletActionBusy = false;
+    refreshRealmActionState();
+  }
+}
+async function claimAimLedgerCredits() {
+  const wallet = window.ArenaWallet;
+  if (!wallet || !wallet.isConnected() || walletActionBusy) return;
+  const credits = Number($('claim-credits').value);
+  if (!Number.isInteger(credits) || credits < 100 || credits > 1000 || credits % 100 !== 0) {
+    setWalletStatus('Claims must be 100–1000 credits in increments of 100.', 'error');
+    return;
+  }
+  walletActionBusy = true;
+  refreshRealmActionState();
+  setWalletStatus(`Approve the ${credits}-credit claim in Adena. Review the recipient and fee there.`);
+  try {
+    const result = await wallet.claim(credits);
+    if (!result.ok) setWalletStatus(result.error, 'error');
+    else {
+      await refreshRealmPanel();
+      setWalletStatus(`Claim of ${credits} credits completed` + (result.txHash ? ' · ' + result.txHash.slice(0, 10) : '') + '.', 'success');
+    }
+  } finally {
+    walletActionBusy = false;
+    refreshRealmActionState();
+  }
 }
 
 /* ---------------------------------- start --------------------------------- */
@@ -1863,10 +2090,25 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
   viewCamera.aspect = w / h;
   viewCamera.updateProjectionMatrix();
+  lobbyCamera.aspect = w / h;
+  lobbyCamera.updateProjectionMatrix();
 });
 
 $('join-btn').addEventListener('click', () => { joinGame().catch((err) => console.error(err)); });
 $('practice-btn').addEventListener('click', startPractice);
+$('char-select').addEventListener('change', () => {
+  state.charId = characterById($('char-select').value).id;
+  renderCharacterCards();
+});
+$('map-select').addEventListener('change', () => {
+  state.mapId = getMap($('map-select').value).id;
+  renderMapCards();
+});
+$('weapon-select').addEventListener('change', () => selectWeapon($('weapon-select').value));
+$('wallet-connect-btn').addEventListener('click', () => { connectAdena().catch((error) => setWalletStatus(error.message || String(error), 'error')); });
+$('realm-join-btn').addEventListener('click', () => { joinAimLedgerRealm().catch((error) => setWalletStatus(error.message || String(error), 'error')); });
+$('realm-claim-btn').addEventListener('click', () => { claimAimLedgerCredits().catch((error) => setWalletStatus(error.message || String(error), 'error')); });
+$('claim-credits').addEventListener('input', refreshRealmActionState);
 $('respawn-btn').addEventListener('click', completeRespawn);
 $('topup-btn').addEventListener('click', topUpForRespawn);
 $('return-btn').addEventListener('click', returnToLobby);
@@ -1910,6 +2152,16 @@ function frame(now) {
     state.world.update(dt, now / 1000);
     broadcastState(now);
   }
+  if (!state.started && lobbyPreviews.length) {
+    updateLobbyPreviewLayout();
+    for (const entity of lobbyPreviews) {
+      if (entity.anim) {
+        entity.anim.mixer.update(dt);
+        alignAvatarFeet(entity);
+        alignHeldWeapon(entity);
+      }
+    }
+  }
 
   state.recoil = Math.max(0, state.recoil - dt * 7);
   state.muzzle = Math.max(0, state.muzzle - dt * 10);
@@ -1926,20 +2178,27 @@ function frame(now) {
 
   updateHUD(now);
   renderer.clear();
-  renderer.render(scene, camera);
-  renderer.clearDepth();
-  renderer.render(viewScene, viewCamera);
+  if (state.started) {
+    renderer.render(scene, camera);
+    renderer.clearDepth();
+    renderer.render(viewScene, viewCamera);
+  } else {
+    renderer.render(lobbyScene, lobbyCamera);
+  }
 }
 
 state.roomId = new URLSearchParams(location.search).get('room') || 'arena-ledger-ffa';
 $('callsign').value = state.callsign;
+buildLobbyStage();
 renderMapCards();
 renderCharacterCards();
 renderWeaponCards();
+createLobbyPreviews();
 loadGameAudio();
 loadSoldierModel();
 loadWeaponModels();
 updateQueueUI(1);
+refreshRealmPanel();
 
 // Small inspection surface for demos and automated smoke tests.
 window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, beginMatch, countQueuePlayers, canStartMatch, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };

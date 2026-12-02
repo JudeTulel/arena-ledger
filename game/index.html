@@ -4,8 +4,11 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0a0e13" />
+  <meta name="gnoconnect:rpc" content="https://rpc.onyx.testnets.gno.land:443" />
+  <meta name="gnoconnect:chainid" content="onyx-1" />
+  <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=14" />
+  <link rel="stylesheet" href="./style.css?v=15" />
   <script type="importmap">
   {
     "imports": {
@@ -63,46 +66,69 @@
   <main id="start-screen">
     <div class="lobby-shell">
       <header class="topbar">
-        <div class="brand-lockup"><span class="brand-mark brand-mark-large">AL</span><div><strong>ARENA <b>LEDGER</b></strong><small>FAST-ENTRY ARENA FPS</small></div></div>
-        <div class="live-tag"><span class="live-dot"></span> MULTIPLAYER QUEUE <b>·</b> 5 TO START</div>
+        <a class="brand-lockup" href="#" aria-label="Arena Ledger home">
+          <span class="brand-mark brand-mark-large">A<span>L</span></span>
+          <span><strong>ARENA <b>LEDGER</b></strong><small>FREE-FOR-ALL · ONYX TESTNET</small></span>
+        </a>
+        <div class="topbar-right">
+          <div class="live-tag"><span class="live-dot"></span><span>QUEUE <b>·</b> 5 OPERATORS TO START</span></div>
+          <div class="network-pill"><i></i><strong data-wallet-network-name>ONYX TESTNET</strong><b data-wallet-chain-id>onyx-1</b></div>
+          <button id="wallet-connect-btn" class="wallet-top-btn" type="button">CONNECT ADENA</button>
+        </div>
       </header>
 
-      <section class="hero-row">
-        <div class="hero-copy">
-          <div class="eyebrow"><span></span> DROP IN. MOVE FAST. HOLD YOUR GROUND.</div>
-          <h1>THE ARENA<br /><em>IS OPEN.</em></h1>
-          <p>Slide through the lanes. Dash into the fight. Pick a rifle and make every shot count.</p>
-          <div class="feature-strip"><span><b>01</b> 3 BATTLEFIELDS</span><span><b>02</b> 3 OPERATIVES</span><span><b>03</b> 6 WEAPONS</span></div>
+      <section class="arena-menu" aria-label="Arena lobby">
+        <div class="menu-copy">
+          <div class="eyebrow"><span></span> DEPLOYMENT BAY · FFA</div>
+          <h1>OWN THE<br /><em>ARENA.</em></h1>
+          <p>Pick an operative. Lock your loadout. Be the last one moving.</p>
+          <div class="menu-queue">
+            <div class="queue-count"><strong id="queue-count">1</strong><span>/ 5</span></div>
+            <div class="queue-copy"><b id="queue-status">READY TO DEPLOY</b><span id="queue-detail">Match launches when five players connect.</span></div>
+            <div class="queue-meter" aria-hidden="true"><span id="queue-fill"></span></div>
+          </div>
+          <div class="menu-actions">
+            <button id="join-btn" type="button"><span class="join-glyph">▶</span> FIND MATCH</button>
+            <button id="practice-btn" type="button">PRACTICE <span>VS BOTS</span></button>
+          </div>
+          <div class="callsign-field"><label for="callsign">CALLSIGN</label><input id="callsign" type="text" maxlength="16" spellcheck="false" autocomplete="off" /></div>
         </div>
-        <div class="match-stamp" aria-label="Free for all mode">
-          <div class="stamp-top"><span>MODE</span><b>LIVE QUEUE</b></div>
-          <div class="stamp-main">FFA</div>
-          <div class="stamp-bottom"><span>FREE-FOR-ALL</span><i></i><span>NO TEAMS</span></div>
-        </div>
-      </section>
 
-      <section class="loadout-grid" aria-label="Match loadout">
-        <article class="loadout-card map-card">
-          <div class="card-heading"><span class="step-no">01</span><div><h2>BATTLEFIELD</h2><p>Choose where to fight</p></div><span class="card-icon">⌖</span></div>
-          <div id="map-list" class="option-list"></div>
-        </article>
-        <article class="loadout-card character-card">
-          <div class="card-heading"><span class="step-no">02</span><div><h2>OPERATIVE</h2><p>Pick your edge</p></div><span class="card-icon">◈</span></div>
-          <div id="char-list" class="option-list"></div>
-        </article>
-        <article class="loadout-card weapons-card">
-          <div class="card-heading"><span class="step-no">03</span><div><h2>ARSENAL</h2><p id="unlock-hint">LEVEL 1 UNLOCKS</p></div><span class="card-icon">⌁</span></div>
-          <div id="weapon-list" class="option-list"></div>
-        </article>
-      </section>
+        <div class="stage-label" aria-live="polite"><span>OPERATIVE SELECTED</span><strong id="selected-operator">MARINE</strong><i id="selected-operator-role">BALANCED · 100 HP</i></div>
 
-      <section class="queue-bar" aria-label="Matchmaking">
-        <div class="queue-readout"><div class="queue-count"><strong id="queue-count">1</strong><span>/ 5</span></div><div class="queue-copy"><b id="queue-status">READY TO DEPLOY</b><span id="queue-detail">Match launches when five players are connected.</span></div></div>
-        <div class="queue-meter" aria-hidden="true"><span id="queue-fill"></span></div>
-        <div class="callsign-field"><label for="callsign">CALLSIGN</label><input id="callsign" type="text" maxlength="16" spellcheck="false" autocomplete="off" /></div>
-        <div class="queue-actions"><button id="practice-btn" type="button">PRACTICE <span>VS BOTS</span></button><button id="join-btn" type="button"><span class="join-glyph">▶</span> JOIN GAME</button></div>
+        <aside class="loadout-panel" aria-label="Choose your loadout">
+          <div class="panel-head"><span>READY ROOM</span><b>01 — 03</b></div>
+          <label class="menu-field" for="char-select"><span><i>01</i> OPERATIVE CLASS</span>
+            <select id="char-select" aria-describedby="char-summary"></select>
+            <small id="char-summary"></small>
+          </label>
+          <label class="menu-field" for="map-select"><span><i>02</i> ARENA LOCATION</span>
+            <select id="map-select" aria-describedby="map-summary"></select>
+            <small id="map-summary"></small>
+          </label>
+          <label class="menu-field" for="weapon-select"><span><i>03</i> PRIMARY RIFLE <em id="unlock-hint">LEVEL 1 UNLOCKS</em></span>
+            <select id="weapon-select" aria-describedby="weapon-summary"></select>
+            <small id="weapon-summary"></small>
+          </label>
+
+          <section class="realm-card" aria-label="Aim Ledger Onyx realm">
+            <div class="realm-title"><div><span>REALM CONNECTION</span><strong>AIM LEDGER <i>·</i> <span data-wallet-network-short>ONYX</span></strong></div><a data-wallet-realm-link href="https://onyx.testnets.gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/aimledger" target="_blank" rel="noopener noreferrer" aria-label="Open Aim Ledger realm">↗</a></div>
+            <div id="wallet-status" class="wallet-status" aria-live="polite">Connect Adena to read your Onyx realm account.</div>
+            <div id="wallet-address" class="wallet-address">WALLET DISCONNECTED</div>
+            <div class="realm-stats">
+              <div><small>YOUR CREDITS</small><strong id="realm-credits">—</strong></div>
+              <div><small>POOL · GNOT</small><strong id="realm-pool">—</strong></div>
+              <div><small>PLAYERS / RUNS</small><strong><span id="realm-players">—</span><i> / </i><span id="realm-runs">—</span></strong></div>
+            </div>
+            <div class="realm-actions">
+              <button id="realm-join-btn" type="button" disabled>JOIN REALM</button>
+              <div class="claim-row"><input id="claim-credits" type="number" min="100" max="1000" step="100" placeholder="100-credit increments" aria-label="Number of Aim Ledger credits to claim" /><button id="realm-claim-btn" type="button" disabled>CLAIM</button></div>
+            </div>
+            <p class="realm-note">Score submissions are reserved for validated aim-trainer runs; FPS kills are not sent as scores. Claims pay native GNOT on the configured network.</p>
+          </section>
+        </aside>
       </section>
-      <footer class="lobby-foot"><span id="queue-room">ROOM · ARENA-LEDGER</span><span>DEMO TOKENS ARE BROWSER-LOCAL, NOT REAL-CURRENCY</span><span>WASD · SPACE · SHIFT · E · MOUSE</span></footer>
+      <footer class="lobby-foot"><span id="queue-room">ROOM · ARENA-LEDGER-FFA</span><span data-wallet-network-footer>DEMO TOKENS STAY LOCAL · REALM CREDITS LIVE ON ONYX TESTNET</span><span>WASD · SPACE · SHIFT · E · MOUSE</span></footer>
     </div>
   </main>
 
@@ -127,12 +153,13 @@
     <section class="match-end-box" role="dialog" aria-modal="true" aria-labelledby="match-end-title">
       <span class="match-end-kicker">ROUND COMPLETE</span>
       <h2 id="match-end-title">TIME UP</h2>
-      <p>The 120-second round has ended.</p>
+      <p>The 60-second round has ended.</p>
       <div class="match-end-stat"><span>ELIMINATIONS</span><strong id="match-end-kills">0</strong></div>
       <button id="match-end-return-btn" type="button">RETURN TO LOBBY</button>
     </section>
   </div>
 
-  <script type="module" src="./game.js?v=16"></script>
+  <script src="./wallet.js?v=2"></script>
+  <script type="module" src="./game.js?v=18"></script>
 </body>
 </html>
