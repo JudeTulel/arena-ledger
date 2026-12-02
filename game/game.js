@@ -582,7 +582,19 @@ function playClip(ent, name, loop = false, blend = 0.18) {
   anim.action = loop ? null : name;
 }
 
+function playHitReaction(ent, speed = 0) {
+  const anim = ent && ent.anim;
+  const name = speed > 0.1 && anim?.actions.hitwalk ? 'hitwalk' : 'hit';
+  if (anim?.actions[name] === anim.current) {
+    anim.current = null;
+    anim.desired = null;
+    anim.action = null;
+  }
+  playClip(ent, name, false, 0.08);
+}
+
 function updateLocomotion(ent, speed) {
+  if (ent) ent.currentSpeed = speed;
   const anim = ent && ent.anim;
   if (!anim || anim.action) return;
   const moving = speed > 0.1;
@@ -1004,6 +1016,7 @@ function applyPlayerDamage(damage, shooter, point, sourcePosition = null) {
   state.hp = Math.max(0, state.hp - damage);
   state.hitSeq++;
   playSound('ouch', state.playerAvatar, 0.82);
+  if (state.hp > 0) playHitReaction(state.playerAvatar, state.playerSpeed);
   state.damageFlash = Math.min(1, state.damageFlash + 0.45);
   state.lastHitBy = shooter?.id || null;
   showHitDirection(sourcePosition || shooter?.group?.position || null);
@@ -1037,7 +1050,7 @@ function applyHit(ent, damage, weapon, point) {
   }
   playSound('ouch', ent, 0.8);
   ent.hp -= damage;
-  if (ent.hp > 0) playClip(ent, 'hit');
+  if (ent.hp > 0) playHitReaction(ent, ent.currentSpeed || 0);
   if (ent.hp <= 0 && !ent.dead) registerKill(ent, weapon);
 }
 
@@ -1462,7 +1475,10 @@ function syncRemotes(dt, now) {
       }
       remote.lastRemoteShotSeq = shotSeq;
       const hitSeq = Number(s.hitSeq) || 0;
-      if (hitSeq > (remote.lastRemoteHitSeq ?? hitSeq)) playSound('ouch', remote, 0.82);
+      if (hitSeq > (remote.lastRemoteHitSeq ?? hitSeq)) {
+        playSound('ouch', remote, 0.82);
+        if (!s.dead) playHitReaction(remote, remote.currentSpeed || 0);
+      }
       remote.lastRemoteHitSeq = hitSeq;
       const reloading = !!s.reloading;
       if (reloading && !remote.wasReloading) playSound('reload', remote, 0.58);
@@ -1624,6 +1640,7 @@ function handleIncomingHit(hit) {
     state.hp = Math.max(0, state.hp - damage);
     state.hitSeq++;
     playSound('ouch', state.playerAvatar, 0.82);
+    if (state.hp > 0) playHitReaction(state.playerAvatar, state.playerSpeed);
     state.damageFlash = 1;
     showHitDirection(sourcePosition);
     const source = attacker?.name || sourceId || info.source || info.weapon || 'RIVAL';
