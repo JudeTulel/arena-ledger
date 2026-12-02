@@ -59,6 +59,8 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(76, window.innerWidth / window.innerHeight, 0.05, 420);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
+const audioListener = new THREE.AudioListener();
+camera.add(audioListener);
 
 // Separate scene for the first-person weapon so it never clips into walls.
 const viewScene = new THREE.Scene();
@@ -85,6 +87,8 @@ const state = {
   ammo: 12,
   reloading: 0,
   nextFire: 0,
+  shotSeq: 0,
+  hitSeq: 0,
   shooting: false,
   yaw: 0,
   pitch: 0,
@@ -139,6 +143,93 @@ let soldierClips = {};
 let muzzleFlash = null;
 let muzzleLight = null;
 let toastTimer = 0;
+const audioBuffers = new Map();
+const activeSounds = new WeakMap();
+const SOUND_FILES = {
+  ouch: 'ouch.mp3',
+  singleShot: 'singleShot.mp3',
+  rapidFire: 'rapidFire.mp3',
+  deathSound: 'deathSound.mp3',
+  reload: 'reload.mp3'
+};
+
+function unlockGameAudio() {
+  const context = audioListener.context;
+  if (context.state === 'suspended') context.resume().catch(() => {});
+}
+
+async function loadGameAudio() {
+  const loader = new THREE.AudioLoader();
+  await Promise.all(Object.entries(SOUND_FILES).map(async ([name, file]) => {
+    try {
+      const url = new URL(`./audio/${file}`, import.meta.url).href;
+      audioBuffers.set(name, await loader.loadAsync(url));
+    } catch (err) {
+      console.warn(`Arena Ledger: ${file} could not load; related sound is disabled.`, err);
+    }
+  }));
+}
+
+function playSound(name, entity, volume = 0.7) {
+  const buffer = audioBuffers.get(name);
+  const parent = entity?.group;
+  if (!buffer || !parent) return;
+  unlockGameAudio();
+
+  let entitySounds = activeSounds.get(entity);
+  if (!entitySounds) {
+    entitySounds = new Map();
+    activeSounds.set(entity, entitySounds);
+  }
+  let sameSound = entitySounds.get(name);
+  if (!sameSound) {
+    sameSound = new Set();
+    entitySounds.set(name, sameSound);
+  }
+  if (name === 'rapidFire' && Array.from(sameSound).some((sound) => sound.isPlaying)) return;
+
+  const sound = new THREE.PositionalAudio(audioListener);
+  sound.setBuffer(buffer);
+  sound.setRefDistance(5);
+  sound.setMaxDistance(48);
+  sound.setRolloffFactor(1);
+  sound.setVolume(volume);
+  sound.position.set(0, 1.15, 0);
+  parent.add(sound);
+  sameSound.add(sound);
+
+  try {
+    sound.play();
+    const source = sound.source;
+    if (source) {
+      const onEnded = source.onended;
+      source.onended = function (event) {
+        if (onEnded) onEnded.call(this, event);
+        parent.remove(sound);
+        sound.disconnect();
+        sameSound.delete(sound);
+      };
+    }
+  } catch (err) {
+    parent.remove(sound);
+    sound.disconnect();
+    sameSound.delete(sound);
+  }
+}
+
+function stopEntitySounds(entity) {
+  const entitySounds = activeSounds.get(entity);
+  if (!entitySounds) return;
+  for (const sounds of entitySounds.values()) {
+    for (const sound of sounds) {
+      if (sound.isPlaying) sound.stop();
+      entity.group.remove(sound);
+      sound.disconnect();
+    }
+    sounds.clear();
+  }
+  activeSounds.delete(entity);
+}
 
 // requestPointerLock may return a promise (and reject without user activation).
 function requestLock() {
@@ -642,14 +733,15 @@ function setupWorld(mapId) {
   clearProjectiles();
   if (state.world) state.world.dispose();
   if (state.playerAvatar) {
+    stopEntitySounds(state.playerAvatar);
     activeAvatars.delete(state.playerAvatar);
     scene.remove(state.playerAvatar.group);
     disposeObject(state.playerAvatar.group);
     state.playerAvatar = null;
   }
-  state.bots.forEach((bot) => { activeAvatars.delete(bot); scene.remove(bot.group); disposeObject(bot.group); });
+  state.bots.forEach((bot) => { stopEntitySounds(bot); activeAvatars.delete(bot); scene.remove(bot.group); disposeObject(bot.group); });
   state.bots.length = 0;
-  state.remotes.forEach((r) => { activeAvatars.delete(r); scene.remove(r.group); disposeObject(r.group); });
+  state.remotes.forEach((r) => { stopEntitySounds(r); activeAvatars.delete(r); scene.remove(r.group); disposeObject(r.group); });
   state.remotes.clear();
   state.world = getMap(mapId).build(scene);
   resetPlayer();
@@ -701,6 +793,7 @@ function startReload() {
   const w = weaponById(state.weaponId);
   if (!state.started || state.dead || state.reloading > 0 || state.ammo >= w.magazine) return;
   state.reloading = w.reload;
+  playSound('reload', state.playerAvatar, 0.72);
   if (state.playerAvatar) playClip(state.playerAvatar, state.playerSpeed > 0.1 ? 'reloadwalk' : 'reload');
 }
 
@@ -909,6 +1002,8 @@ function showHitDirection(sourcePosition) {
 function applyPlayerDamage(damage, shooter, point, sourcePosition = null) {
   if (state.dead || !state.started) return;
   state.hp = Math.max(0, state.hp - damage);
+  state.hitSeq++;
+  playSound('ouch', state.playerAvatar, 0.82);
   state.damageFlash = Math.min(1, state.damageFlash + 0.45);
   state.lastHitBy = shooter?.id || null;
   showHitDirection(sourcePosition || shooter?.group?.position || null);
@@ -940,6 +1035,7 @@ function applyHit(ent, damage, weapon, point) {
     }
     return; // the remote owner decides death and broadcasts it to the room
   }
+  playSound('ouch', ent, 0.8);
   ent.hp -= damage;
   if (ent.hp > 0) playClip(ent, 'hit');
   if (ent.hp <= 0 && !ent.dead) registerKill(ent, weapon);
@@ -952,8 +1048,10 @@ function attemptFire(now) {
 
   state.ammo--;
   state.nextFire = now + 60000 / w.rpm;
+  state.shotSeq++;
   state.recoil = 1;
   state.muzzle = 1;
+  playSound(w.auto ? 'rapidFire' : 'singleShot', state.playerAvatar, w.auto ? 0.62 : 0.78);
   if (state.playerAvatar) playClip(state.playerAvatar, state.playerSpeed > 0.1 ? 'shootwalk' : 'shoot');
 
   const origin = camera.position.clone();
@@ -1005,6 +1103,7 @@ function showRewardToast(text) {
 function registerKill(ent, weapon) {
   ent.dead = true;
   ent.respawnAt = performance.now() + 2600;
+  playSound('deathSound', ent, 0.9);
   playClip(ent, 'death');
   ent.hideAt = performance.now() + 520;
 
@@ -1055,6 +1154,7 @@ function killPlayer() {
   state.dead = true;
   state.hp = 0;
   state.shooting = false;
+  playSound('deathSound', state.playerAvatar, 0.9);
   if (document.pointerLockElement) document.exitPointerLock();
   state.autoRespawn = canAutoRespawn(balanceAtDeath);
   state.respawnAt = state.autoRespawn ? performance.now() + 2000 : 0;
@@ -1105,6 +1205,7 @@ function endMatch(now = performance.now()) {
 
 function returnToLobby() {
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
+  for (const avatar of activeAvatars) stopEntitySounds(avatar);
   clearProjectiles();
   clearNetworkListeners();
   state.netReady = false;
@@ -1316,6 +1417,7 @@ function updateBots(dt, now) {
         bot.nextShot = now + 2600 + Math.random() * 2200;
         playClip(bot, horizontalSpeed > 0.1 && bot.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
         const weapon = weaponById(bot.weaponId);
+        playSound(weapon.auto ? 'rapidFire' : 'singleShot', bot, weapon.auto ? 0.48 : 0.65);
         const from = avatarMuzzleWorld(bot);
         const baseDirection = targetPosition.clone().sub(from).normalize();
         const damage = Math.max(3, Math.round(weapon.damage * 0.25));
@@ -1347,8 +1449,24 @@ function syncRemotes(dt, now) {
     let remote = state.remotes.get(s.id);
     if (!remote) {
       remote = createAvatar(String(s.name || 'RIVAL'), colorFromId(s.id), 'remote', s.id, Number(s.maxHp) || 100, s.weapon || 'carbine');
+      remote.lastRemoteShotSeq = Number(s.shotSeq) || 0;
+      remote.lastRemoteHitSeq = Number(s.hitSeq) || 0;
+      remote.wasReloading = !!s.reloading;
       scene.add(remote.group);
       state.remotes.set(s.id, remote);
+    } else {
+      const shotSeq = Number(s.shotSeq) || 0;
+      if (shotSeq > (remote.lastRemoteShotSeq ?? shotSeq)) {
+        const weapon = weaponById(s.weapon || remote.weaponId);
+        playSound(weapon.auto ? 'rapidFire' : 'singleShot', remote, weapon.auto ? 0.5 : 0.68);
+      }
+      remote.lastRemoteShotSeq = shotSeq;
+      const hitSeq = Number(s.hitSeq) || 0;
+      if (hitSeq > (remote.lastRemoteHitSeq ?? hitSeq)) playSound('ouch', remote, 0.82);
+      remote.lastRemoteHitSeq = hitSeq;
+      const reloading = !!s.reloading;
+      if (reloading && !remote.wasReloading) playSound('reload', remote, 0.58);
+      remote.wasReloading = reloading;
     }
     remote.inMatch = true;
     if (!remote.dead) remote.group.visible = true;
@@ -1358,6 +1476,7 @@ function syncRemotes(dt, now) {
       else {
         remote.dead = true;
         remote.hideAt = now + 520;
+        playSound('deathSound', remote, 0.9);
         playClip(remote, 'death');
       }
     } else if (!s.dead && remote.dead) {
@@ -1503,6 +1622,8 @@ function handleIncomingHit(hit) {
           : null);
     state.lastHitBy = sourceId;
     state.hp = Math.max(0, state.hp - damage);
+    state.hitSeq++;
+    playSound('ouch', state.playerAvatar, 0.82);
     state.damageFlash = 1;
     showHitDirection(sourcePosition);
     const source = attacker?.name || sourceId || info.source || info.weapon || 'RIVAL';
@@ -1526,7 +1647,9 @@ function broadcastState(now, force = false) {
       rot: [+state.yaw.toFixed(3), +state.pitch.toFixed(3)],
       weapon: state.weaponId, charId: state.charId, maxHp: state.maxHp, hp: state.hp,
       dead: state.dead, killerId: state.lastHitBy, queueing: state.queueing, inMatch: state.onlineMatch && state.started,
-      roomHost: !!status.isHost, mapId: state.mapId, shooting: state.shooting, crouching: state.crouching
+      roomHost: !!status.isHost, mapId: state.mapId, shooting: state.shooting,
+      shotSeq: state.shotSeq, hitSeq: state.hitSeq,
+      reloading: state.reloading > 0, crouching: state.crouching
     });
   } catch (err) { /* networking is optional */ }
 }
@@ -1671,6 +1794,8 @@ function startPractice() {
 
 /* ---------------------------------- start --------------------------------- */
 /* ---------------------------------- inputs -------------------------------- */
+document.addEventListener('pointerdown', unlockGameAudio, { passive: true });
+document.addEventListener('keydown', unlockGameAudio);
 document.addEventListener('keydown', (e) => {
   if (!state.started) return;
   keys.add(e.code);
@@ -1794,6 +1919,7 @@ $('callsign').value = state.callsign;
 renderMapCards();
 renderCharacterCards();
 renderWeaponCards();
+loadGameAudio();
 loadSoldierModel();
 loadWeaponModels();
 updateQueueUI(1);
