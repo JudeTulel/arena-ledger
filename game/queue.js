@@ -1,5 +1,13 @@
-export const MIN_QUEUE_PLAYERS = 5;
-export const QUEUE_PROTOCOL = 1;
+export const DEFAULT_MIN_PLAYERS = 5;
+export const MIN_ROOM_PLAYERS = 2;
+export const MAX_ROOM_PLAYERS = 100;
+export const ROOM_CODE_LENGTH = 5;
+export const QUEUE_PROTOCOL = 2;
+
+export function normalizeRoomCode(value) {
+  const code = String(value || '').trim().toUpperCase();
+  return new RegExp(`^[A-Z0-9]{${ROOM_CODE_LENGTH}}$`).test(code) ? code : '';
+}
 
 export function countQueuePlayers(remoteStates, localId) {
   const ids = new Set();
@@ -14,8 +22,9 @@ export function countQueuePlayers(remoteStates, localId) {
   return ids.size;
 }
 
-export function canStartMatch(playerCount) {
-  return Number.isFinite(playerCount) && playerCount >= MIN_QUEUE_PLAYERS;
+export function canStartMatch(playerCount, minimum = DEFAULT_MIN_PLAYERS) {
+  return Number.isFinite(playerCount) && Number.isInteger(minimum) &&
+    minimum >= MIN_ROOM_PLAYERS && minimum <= MAX_ROOM_PLAYERS && playerCount >= minimum;
 }
 
 export function roomHostMap(remoteStates) {

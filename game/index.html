@@ -8,7 +8,7 @@
   <meta name="gnoconnect:chainid" content="onyx-1" />
   <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=15" />
+  <link rel="stylesheet" href="./style.css?v=16" />
   <script type="importmap">
   {
     "imports": {
@@ -18,7 +18,7 @@
   }
   </script>
   <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
-  <script src="./net.js" defer></script>
+  <script src="./net.js?v=2" defer></script>
 </head>
 <body>
   <div id="game-root"></div>
@@ -64,14 +64,14 @@
   </div>
 
   <main id="start-screen">
-    <div class="lobby-shell">
+    <div id="lobby-shell" class="lobby-shell">
       <header class="topbar">
         <a class="brand-lockup" href="#" aria-label="Arena Ledger home">
           <span class="brand-mark brand-mark-large">A<span>L</span></span>
           <span><strong>ARENA <b>LEDGER</b></strong><small>FREE-FOR-ALL · ONYX TESTNET</small></span>
         </a>
         <div class="topbar-right">
-          <div class="live-tag"><span class="live-dot"></span><span>QUEUE <b>·</b> 5 OPERATORS TO START</span></div>
+          <div class="live-tag"><span class="live-dot"></span><span>HOST-LED ROOMS <b>·</b> MINIMUM 2–100</span></div>
           <div class="network-pill"><i></i><strong data-wallet-network-name>ONYX TESTNET</strong><b data-wallet-chain-id>onyx-1</b></div>
           <button id="wallet-connect-btn" class="wallet-top-btn" type="button">CONNECT ADENA</button>
         </div>
@@ -83,15 +83,23 @@
           <h1>OWN THE<br /><em>ARENA.</em></h1>
           <p>Pick an operative. Lock your loadout. Be the last one moving.</p>
           <div class="menu-queue">
-            <div class="queue-count"><strong id="queue-count">1</strong><span>/ 5</span></div>
-            <div class="queue-copy"><b id="queue-status">READY TO DEPLOY</b><span id="queue-detail">Match launches when five players connect.</span></div>
+            <div class="queue-count"><strong id="queue-count">1</strong><span>/ <b id="queue-min-count">5</b></span></div>
+            <div class="queue-copy"><b id="queue-status">HOST OR JOIN A ROOM</b><span id="queue-detail">A room waits until its minimum is reached; only the host starts the match.</span></div>
             <div class="queue-meter" aria-hidden="true"><span id="queue-fill"></span></div>
           </div>
-          <div class="menu-actions">
-            <button id="join-btn" type="button"><span class="join-glyph">▶</span> FIND MATCH</button>
+          <div class="callsign-field"><label for="callsign">CALLSIGN</label><input id="callsign" type="text" maxlength="16" spellcheck="false" autocomplete="off" /></div>
+          <div class="menu-actions room-actions">
+            <label class="room-min-field" for="room-min-players"><span>MIN PLAYERS</span><input id="room-min-players" type="number" min="2" max="100" step="1" value="5" /><small>2–100</small></label>
+            <button id="host-room-btn" type="button"><span class="join-glyph">▶</span> HOST GAME</button>
+            <div class="room-code-field"><label for="room-code-input">ROOM CODE</label><span class="join-room-row"><input id="room-code-input" type="text" maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5-CHAR CODE" autocomplete="off" /><button id="join-room-btn" type="button">JOIN ROOM</button></span></div>
             <button id="practice-btn" type="button">PRACTICE <span>VS BOTS</span></button>
           </div>
-          <div class="callsign-field"><label for="callsign">CALLSIGN</label><input id="callsign" type="text" maxlength="16" spellcheck="false" autocomplete="off" /></div>
+          <div id="room-session-panel" class="room-session-panel hidden" aria-live="polite">
+            <div class="room-session-head"><span id="room-session-label">ROOM OPEN</span><button id="copy-room-link-btn" type="button">COPY INVITE</button></div>
+            <strong id="room-code-display">-----</strong>
+            <p id="room-session-detail">Share the code so other players can join.</p>
+            <button id="leave-room-btn" type="button">LEAVE ROOM</button>
+          </div>
         </div>
 
         <div class="stage-label" aria-live="polite"><span>OPERATIVE SELECTED</span><strong id="selected-operator">MARINE</strong><i id="selected-operator-role">BALANCED · 100 HP</i></div>
@@ -130,6 +138,18 @@
       </section>
       <footer class="lobby-foot"><span id="queue-room">ROOM · ARENA-LEDGER-FFA</span><span data-wallet-network-footer>DEMO TOKENS STAY LOCAL · REALM CREDITS LIVE ON ONYX TESTNET</span><span>WASD · SPACE · SHIFT · E · MOUSE</span></footer>
     </div>
+    <section id="waiting-room-screen" class="waiting-room-screen hidden" aria-label="Room waiting area">
+      <div class="waiting-room-card">
+        <span class="waiting-room-kicker">STAGING AREA · HOST CONTROLLED</span>
+        <h1>ROOM <em>READY.</em></h1>
+        <p class="waiting-room-intro">Minimum reached. The match will not start until the host chooses to continue. More players can still join with this code.</p>
+        <div class="waiting-room-invite"><div><small>SHARE THIS ROOM CODE</small><strong id="waiting-room-code">-----</strong></div><button id="waiting-room-copy-btn" type="button">COPY INVITE</button></div>
+        <div class="waiting-room-count"><strong id="waiting-room-count">1</strong><span>PLAYERS CONNECTED</span><i>MINIMUM <b id="waiting-room-min">5</b></i></div>
+        <p id="waiting-room-status" class="waiting-room-status" aria-live="polite">Waiting for room state…</p>
+        <button id="waiting-room-start-btn" type="button" disabled>CONTINUE TO GAME</button>
+        <button id="waiting-room-leave-btn" type="button">LEAVE ROOM</button>
+      </div>
+    </section>
   </main>
 
   <div id="resume-overlay" class="hidden"><div class="resume-box"><span>▶</span> CLICK TO RESUME <small>ESC releases the cursor</small></div></div>
@@ -160,6 +180,6 @@
   </div>
 
   <script src="./wallet.js?v=2"></script>
-  <script type="module" src="./game.js?v=18"></script>
+  <script type="module" src="./game.js?v=19"></script>
 </body>
 </html>

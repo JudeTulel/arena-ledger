@@ -10,7 +10,7 @@
  * is absent: every method is safe/no-op and never throws an unhandled error.
  *
  * Public API (window.ArenaNet):
- *   join(roomId, localPlayer) -> Promise<boolean>
+ *   join(roomId, localPlayer, {mode:'host'|'join'}) -> Promise<boolean>
  *   broadcast(state)          -- state = {id,name,pos:[x,y,z],rot:[yaw,pitch],weapon,shooting}
  *   onState(cb)               -- cb(array of remote states)   -> returns unsubscribe fn
  *   sendHit(targetId, damage, weapon)
@@ -27,18 +27,21 @@
  *    the same rate to keep the game loop cheap.
  *  - Duplicate player ids are de-duplicated (first-seen wins) and our own
  *    echo is never reported back as a remote player.
- *  - If the host link drops, a guest retries with backoff and can become host.
+ *  - If the host link drops, an explicitly joined guest retries with backoff;
+ *    guests never silently claim the host's room id.
  */
 (function (global) {
   'use strict';
 
   var SEND_HZ = 20;
   var SEND_INTERVAL = 1000 / SEND_HZ; // 50ms
+  var MAX_ROOM_PLAYERS = 100;
 
   var peer = null;
   var roomId = null;
   var hostId = null;
   var isHost = false;
+  var connectionMode = 'auto';
   var localId = null;      // local player id (localPlayer.id, else peer id)
   var localPlayer = null;  // last known local state, used as initial "hello"
   var joining = false;
@@ -49,6 +52,7 @@
 
   var stateCbs = [];
   var hitCbs = [];
+  var roomStatusCbs = [];
 
   var lastSent = 0;
   var sendTimer = null;
@@ -57,6 +61,7 @@
   var reconnectTimer = null;
   var reconnectAttempts = 0;
   var pendingJoinFinish = null; // finish() of the in-flight join(), if any
+  var roomRejected = false;
 
   // ---------------------------------------------------------------- helpers
   function getPeerCtor() {
@@ -119,6 +124,12 @@
   function deliverHit(hit) {
     for (var i = 0; i < hitCbs.length; i++) {
       try { hitCbs[i](hit); } catch (e) { /* ignore consumer errors */ }
+    }
+  }
+
+  function deliverRoomStatus(status) {
+    for (var i = 0; i < roomStatusCbs.length; i++) {
+      try { roomStatusCbs[i](status); } catch (e) { /* ignore consumer errors */ }
     }
   }
 
@@ -212,6 +223,9 @@
         } else if (!data.targetId || data.targetId === localId) {
           routeHit(data, peerId); // routed hit from the host
         }
+      } else if (data.t === 'room-full' && isHostLink) {
+        roomRejected = true;
+        deliverRoomStatus({ type: 'full' });
       }
     });
 
@@ -232,12 +246,13 @@
   }
 
   function maybeReconnect() {
-    if (joining || !roomId || reconnectTimer) return;
+    if (joining || roomRejected || !roomId || reconnectTimer) return;
     if (reconnectAttempts >= 5) return;
     reconnectAttempts++;
+    var mode = connectionMode;
     reconnectTimer = setTimeout(function () {
       reconnectTimer = null;
-      join(roomId, localPlayer).catch(function () { /* join never rejects */ });
+      join(roomId, localPlayer, { mode: mode }).catch(function () { /* join never rejects */ });
     }, 1000 * reconnectAttempts);
   }
 
@@ -269,15 +284,18 @@
     });
   }
 
-  function join(room, player) {
+  function join(room, player, options) {
     leave(); // tear down any previous session
 
     var Peer = getPeerCtor();
+    var mode = options && options.mode === 'host' ? 'host' : options && options.mode === 'join' ? 'join' : 'auto';
+    connectionMode = mode;
     roomId = room;
     localPlayer = player || null;
     localId = (player && player.id) ? player.id : null;
     hostId = makeHostId(roomId);
     joining = true;
+    roomRejected = false;
     reconnectAttempts = 0;
 
     // Graceful degradation: no PeerJS -> not connected, resolve(false).
@@ -297,6 +315,12 @@
       }
       pendingJoinFinish = finish;
 
+      if (mode === 'join') {
+        isHost = false;
+        becomeGuest(finish);
+        return;
+      }
+
       peer = new Peer(hostId); // attempt to claim the deterministic host id
       peer.on('open', function (id) {
         isHost = true;
@@ -305,12 +329,29 @@
         finish(true);
       });
       peer.on('connection', function (conn) {
+        var guestCount = Object.keys(guestConns).length;
+        if (guestCount >= MAX_ROOM_PLAYERS - 1) {
+          var rejectFullRoom = function () {
+            safeSend(conn, { t: 'room-full' });
+            setTimeout(function () { try { conn.close(); } catch (e) {} }, 150);
+          };
+          if (conn.open) rejectFullRoom();
+          else {
+            conn.on('open', rejectFullRoom);
+            setTimeout(function () { try { conn.close(); } catch (e) {} }, 2000);
+          }
+          return;
+        }
         var pid = conn.peer;
         guestConns[pid] = conn;
         wireConnection(conn, pid, false);
       });
       peer.on('error', function (err) {
         if (err && err.type === 'id-taken') {
+          if (mode === 'host') {
+            finish(false);
+            return;
+          }
           isHost = false;
           becomeGuest(finish); // someone already hosts: join as a guest
           return;
@@ -339,8 +380,10 @@
     peer = null;
 
     isHost = false;
+    connectionMode = 'auto';
     joining = false;
     reconnectAttempts = 0;
+    roomRejected = false;
     remoteStates = {};
     roomId = null;
     hostId = null;
@@ -395,6 +438,13 @@
       return function () {
         var i = hitCbs.indexOf(cb);
         if (i >= 0) hitCbs.splice(i, 1);
+      };
+    },
+    onRoomStatus: function (cb) {
+      if (typeof cb === 'function') roomStatusCbs.push(cb);
+      return function () {
+        var i = roomStatusCbs.indexOf(cb);
+        if (i >= 0) roomStatusCbs.splice(i, 1);
       };
     },
     leave: leave,

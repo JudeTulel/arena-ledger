@@ -455,3 +455,160 @@ button { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   #join-btn, #practice-btn, #wallet-connect-btn { transition: none; }
 }
+
+/* Host-created rooms and the host-controlled staging area. */
+.room-actions {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: end;
+  gap: 8px;
+  margin-top: 14px;
+}
+.room-min-field, .room-code-field { min-width: 0; }
+.room-min-field > span, .room-code-field > label {
+  display: block;
+  margin-bottom: 5px;
+  color: #8e9a98;
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 1.35px;
+}
+.room-min-field input, #room-code-input {
+  width: 100%;
+  min-height: 41px;
+  padding: 8px 9px;
+  outline: none;
+  border: 1px solid rgba(201,216,211,.22);
+  border-radius: 0;
+  background: rgba(6,9,10,.68);
+  color: #eef2e9;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+.room-min-field input:focus, #room-code-input:focus { border-color: var(--arena-accent); }
+.room-min-field small { display: block; margin-top: 3px; color: #75827d; font-size: 6px; letter-spacing: .8px; }
+#host-room-btn, #join-room-btn, #practice-btn {
+  min-height: 41px;
+  padding: 10px 11px;
+  cursor: pointer;
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: .9px;
+  transition: transform .14s, filter .14s, background .14s, border-color .14s;
+}
+#host-room-btn {
+  border: 1px solid var(--arena-accent);
+  background: var(--arena-accent);
+  color: #14170f;
+  box-shadow: 0 8px 22px color-mix(in srgb, var(--arena-accent) 20%, transparent);
+}
+#join-room-btn, #practice-btn {
+  border: 1px solid rgba(229,239,235,.28);
+  background: rgba(9,13,15,.6);
+  color: #e2e8e5;
+}
+#host-room-btn:hover:not(:disabled), #join-room-btn:hover:not(:disabled), #practice-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(1.08);
+}
+#host-room-btn:disabled, #join-room-btn:disabled { cursor: wait; opacity: .58; }
+.room-code-field { grid-column: 1 / -1; }
+.join-room-row { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 7px; }
+#room-code-input { min-height: 39px; text-transform: uppercase; }
+#room-code-input::placeholder { color: #66736f; font-size: 8px; }
+#join-room-btn { min-height: 39px; border-color: rgba(216,255,68,.42); color: var(--arena-accent); }
+.room-actions #practice-btn { grid-column: 1 / -1; min-height: 35px; padding: 8px; color: #aebbb7; font-size: 7px; }
+.room-session-panel {
+  margin-top: 11px;
+  padding: 11px 12px 10px;
+  border: 1px solid rgba(216,255,68,.27);
+  border-left: 2px solid var(--arena-accent);
+  background: linear-gradient(105deg, rgba(15,21,18,.82), rgba(9,13,14,.68));
+}
+.room-session-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: #a5b1ac; font-size: 7px; font-weight: 800; letter-spacing: 1.1px; }
+.room-session-head button, .waiting-room-invite button {
+  min-height: 30px;
+  padding: 7px 9px;
+  cursor: pointer;
+  border: 1px solid rgba(216,255,68,.4);
+  background: rgba(216,255,68,.08);
+  color: var(--arena-accent);
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: .8px;
+}
+#room-code-display { display: block; margin: 5px 0 2px; color: #f3f5ed; font: 800 29px/.98 var(--display); letter-spacing: 5px; }
+.room-session-panel p { margin: 4px 0 9px; color: #929f99; font-size: 8px; line-height: 1.45; }
+#leave-room-btn, #waiting-room-leave-btn {
+  min-height: 30px;
+  padding: 7px 10px;
+  cursor: pointer;
+  border: 1px solid rgba(255,100,110,.3);
+  background: rgba(255,88,102,.07);
+  color: #e6a1a4;
+  font-size: 7px;
+  font-weight: 800;
+  letter-spacing: 1px;
+}
+.waiting-room-screen {
+  position: fixed;
+  z-index: 20;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow-y: auto;
+  padding: 22px;
+  background: radial-gradient(ellipse at 50% 38%, rgba(31,48,39,.72), rgba(5,8,10,.94) 62%), rgba(5,8,10,.94);
+  backdrop-filter: blur(9px);
+}
+.waiting-room-card {
+  width: min(530px, 100%);
+  padding: clamp(24px, 5vw, 46px);
+  border: 1px solid rgba(216,255,68,.27);
+  border-top: 3px solid var(--arena-accent);
+  background: linear-gradient(145deg, rgba(17,24,22,.97), rgba(8,12,14,.98));
+  box-shadow: 0 28px 90px rgba(0,0,0,.56);
+  text-align: center;
+}
+.waiting-room-kicker { color: #a0b09f; font-size: 8px; font-weight: 800; letter-spacing: 2px; }
+.waiting-room-card h1 { margin: 10px 0 7px; color: #f1f4ed; font: 900 clamp(42px, 9vw, 65px)/.9 var(--display); letter-spacing: 1px; }
+.waiting-room-card h1 em { color: var(--arena-accent); font-style: normal; }
+.waiting-room-intro { max-width: 390px; margin: 12px auto 22px; color: #a4b0aa; font-size: 11px; line-height: 1.7; }
+.waiting-room-invite { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border: 1px solid rgba(208,226,215,.14); background: rgba(0,0,0,.2); text-align: left; }
+.waiting-room-invite > div { display: flex; flex-direction: column; gap: 4px; }
+.waiting-room-invite small { color: #86948b; font-size: 7px; font-weight: 800; letter-spacing: 1.4px; }
+.waiting-room-invite strong { color: #f4f5ed; font: 800 30px/.95 var(--display); letter-spacing: 5px; }
+.waiting-room-count { display: flex; flex-direction: column; align-items: center; gap: 3px; margin: 24px 0 14px; }
+.waiting-room-count > strong { color: var(--arena-accent); font: 800 64px/.86 var(--display); }
+.waiting-room-count > span { color: #c3cec4; font-size: 8px; font-weight: 800; letter-spacing: 1.7px; }
+.waiting-room-count > i { margin-top: 6px; color: #89978e; font-size: 7px; font-style: normal; letter-spacing: 1.3px; }
+.waiting-room-count > i b { color: #e1e9df; }
+.waiting-room-status { min-height: 18px; margin: 0 0 14px; color: #a9b5ad; font-size: 9px; line-height: 1.5; }
+#waiting-room-start-btn {
+  width: 100%;
+  min-height: 47px;
+  margin-bottom: 9px;
+  cursor: pointer;
+  border: 1px solid var(--arena-accent);
+  background: var(--arena-accent);
+  color: #15180f;
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 1.25px;
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--arena-accent) 18%, transparent);
+}
+#waiting-room-start-btn:disabled { cursor: not-allowed; opacity: .47; box-shadow: none; }
+#waiting-room-leave-btn { width: 100%; min-height: 38px; }
+
+@media (max-width: 650px) {
+  .room-actions { grid-template-columns: 92px minmax(0, 1fr); gap: 7px; }
+  #host-room-btn, #join-room-btn, #practice-btn { font-size: 7px; }
+  .join-room-row { grid-template-columns: minmax(0, 1fr) 112px; }
+  .waiting-room-screen { padding: 14px; }
+  .waiting-room-card { padding: 25px 20px; }
+  .waiting-room-intro { font-size: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #host-room-btn, #join-room-btn, .room-session-head button, #waiting-room-start-btn { transition: none; }
+}

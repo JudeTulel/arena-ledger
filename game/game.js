@@ -7,7 +7,10 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { MAPS, getMap } from './maps.js';
 import { findWalkablePath } from './navigation.js';
-import { MIN_QUEUE_PLAYERS, QUEUE_PROTOCOL, canStartMatch, countQueuePlayers, roomHostMap } from './queue.js';
+import {
+  DEFAULT_MIN_PLAYERS, MAX_ROOM_PLAYERS, MIN_ROOM_PLAYERS, QUEUE_PROTOCOL,
+  canStartMatch, countQueuePlayers, normalizeRoomCode, roomHostMap
+} from './queue.js';
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD,
   levelForXp, levelProgress, characterById, weaponById, cssColor
@@ -121,6 +124,11 @@ const state = {
   world: null,
   matchId: '',
   roomId: 'arena-demo',
+  roomCode: '',
+  minPlayers: DEFAULT_MIN_PLAYERS,
+  roomPlayerCount: 1,
+  waitingRoom: false,
+  roomStarted: false,
   netReady: false,
   queueing: false,
   onlineMatch: false,
@@ -1374,6 +1382,12 @@ function returnToLobby() {
   state.netReady = false;
   state.onlineMatch = false;
   state.queueing = false;
+  state.roomCode = '';
+  state.roomId = 'arena-demo';
+  state.minPlayers = DEFAULT_MIN_PLAYERS;
+  state.roomPlayerCount = 1;
+  state.waitingRoom = false;
+  state.roomStarted = false;
   releasePlayerTrigger();
   keys.clear();
   state.autoRespawn = false;
@@ -1389,6 +1403,9 @@ function returnToLobby() {
   $('match-end-overlay').classList.add('hidden');
   $('hud').classList.add('hidden');
   $('start-screen').classList.remove('hidden');
+  $('lobby-shell').classList.remove('hidden');
+  $('waiting-room-screen').classList.add('hidden');
+  $('room-session-panel').classList.add('hidden');
   createLobbyPreviews();
   updateQueueUI(1);
 }
@@ -1818,92 +1835,188 @@ function broadcastState(now, force = false) {
       rot: [+state.yaw.toFixed(3), +state.pitch.toFixed(3)],
       weapon: state.weaponId, charId: state.charId, maxHp: state.maxHp, hp: state.hp,
       dead: state.dead, killerId: state.lastHitBy, queueing: state.queueing, inMatch: state.onlineMatch && state.started,
-      roomHost: !!status.isHost, mapId: state.mapId, shooting: state.shooting,
+      roomHost: !!status.isHost, roomMinPlayers: state.minPlayers, roomStarted: state.roomStarted,
+      mapId: state.mapId, shooting: state.shooting,
       shotSeq: state.shotSeq, hitSeq: state.hitSeq,
       reloading: state.reloading > 0, crouching: state.crouching
     });
   } catch (err) { /* networking is optional */ }
 }
 
-function updateQueueUI(count) {
-  const visibleCount = Math.min(MIN_QUEUE_PLAYERS, Math.max(1, count));
-  $('queue-count').textContent = String(visibleCount);
-  $('queue-fill').style.width = `${(visibleCount / MIN_QUEUE_PLAYERS) * 100}%`;
-  $('queue-room').textContent = `ROOM · ${state.roomId.toUpperCase()}`;
-  $('join-btn').innerHTML = state.queueing
-    ? '<span class="join-glyph">×</span> CANCEL SEARCH'
-    : '<span class="join-glyph">▶</span> FIND MATCH';
-  $('join-btn').disabled = false;
-  if (state.queueing) {
-    $('queue-status').textContent = `IN QUEUE · ${visibleCount} / ${MIN_QUEUE_PLAYERS}`;
-    $('queue-detail').textContent = `Waiting for ${Math.max(0, MIN_QUEUE_PLAYERS - visibleCount)} more compatible player(s).`;
+function randomRoomCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(5);
+  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+    window.crypto.getRandomValues(bytes);
   } else {
-    $('queue-status').textContent = 'READY TO DEPLOY';
-    $('queue-detail').textContent = `Match launches when ${MIN_QUEUE_PLAYERS} players connect.`;
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
   }
+  return Array.from(bytes, (value) => alphabet[value % alphabet.length]).join('');
+}
+
+function updateQueueUI(count) {
+  const visibleCount = Math.max(1, Number(count) || 1);
+  const minimum = state.minPlayers;
+  state.roomPlayerCount = visibleCount;
+  $('queue-count').textContent = String(visibleCount);
+  $('queue-min-count').textContent = String(minimum);
+  $('queue-fill').style.width = `${Math.min(100, (visibleCount / minimum) * 100)}%`;
+  $('queue-room').textContent = state.roomCode ? `ROOM · ${state.roomCode}` : 'ROOM · NOT CONNECTED';
+
+  const net = window.ArenaNet;
+  const isHost = !!(net && typeof net.status === 'function' && net.status().isHost);
+  $('room-session-panel').classList.toggle('hidden', !state.queueing);
+  $('room-code-display').textContent = state.roomCode || '-----';
+  $('room-session-label').textContent = isHost ? 'YOUR ROOM · HOST' : 'ROOM JOINED';
+  const remaining = Math.max(0, minimum - visibleCount);
+  $('room-session-detail').textContent = visibleCount >= minimum
+    ? (isHost ? 'Minimum reached. The match waits for your launch command.' : 'Minimum reached. Waiting for the host to launch the match.')
+    : `${remaining} more player${remaining === 1 ? '' : 's'} needed before the waiting room opens.`;
+  $('host-room-btn').disabled = state.queueing || state.started || state.roundEnded;
+  $('join-room-btn').disabled = state.queueing || state.started || state.roundEnded;
+  $('room-min-players').disabled = state.queueing || state.started || state.roundEnded;
+  $('room-code-input').disabled = state.queueing || state.started || state.roundEnded;
+
+  if (state.queueing) {
+    $('queue-status').textContent = `ROOM OPEN · ${visibleCount} / ${minimum}`;
+    $('queue-detail').textContent = state.waitingRoom
+      ? 'Waiting room is open. The host can launch when ready; more players may still join.'
+      : `Waiting for ${remaining} more player${remaining === 1 ? '' : 's'} to open the waiting room.`;
+  } else {
+    $('queue-status').textContent = 'HOST OR JOIN A ROOM';
+    $('queue-detail').textContent = 'Set a minimum and host, or enter a five-character room code.';
+  }
+}
+
+function updateWaitingRoomUI(count = state.roomPlayerCount) {
+  const net = window.ArenaNet;
+  const isHost = !!(net && typeof net.status === 'function' && net.status().isHost);
+  const currentCount = Math.max(1, Number(count) || 1);
+  const ready = canStartMatch(currentCount, state.minPlayers);
+  state.roomPlayerCount = currentCount;
+  $('waiting-room-code').textContent = state.roomCode || '-----';
+  $('waiting-room-count').textContent = String(currentCount);
+  $('waiting-room-min').textContent = String(state.minPlayers);
+  $('waiting-room-status').textContent = ready
+    ? (isHost ? 'Minimum reached. You can start now or keep the room open for more players.' : 'Minimum reached. More players can still join while you wait for the host.')
+    : `Player count is below the ${state.minPlayers}-player minimum. Waiting for ${state.minPlayers - currentCount} more.`;
+  $('waiting-room-start-btn').disabled = !isHost || !ready;
+  $('waiting-room-start-btn').textContent = isHost
+    ? (ready ? 'CONTINUE TO GAME' : 'WAIT FOR PLAYERS')
+    : 'WAITING FOR HOST';
+}
+
+function enterWaitingRoom() {
+  if (!state.waitingRoom) {
+    state.waitingRoom = true;
+    $('lobby-shell').classList.add('hidden');
+    $('waiting-room-screen').classList.remove('hidden');
+  }
+  updateWaitingRoomUI(state.roomPlayerCount);
 }
 
 function refreshQueue() {
   if (!state.queueing || !state.netReady) return;
-  const sharedMap = roomHostMap(state.remoteStates);
   const net = window.ArenaNet;
-  const localIsHost = !!(net && typeof net.status === 'function' && net.status().isHost);
+  const netStatus = net && typeof net.status === 'function' ? net.status() : {};
+  const localIsHost = !!netStatus.isHost;
+  const hostState = state.remoteStates.find((player) => player && player.roomHost);
+  if (!localIsHost && hostState) {
+    const hostMinimum = Number(hostState.roomMinPlayers);
+    if (Number.isInteger(hostMinimum) && hostMinimum >= MIN_ROOM_PLAYERS && hostMinimum <= MAX_ROOM_PLAYERS) {
+      state.minPlayers = hostMinimum;
+    }
+    if (hostState.roomStarted) {
+      state.roomStarted = true;
+      beginMatch(true);
+      return;
+    }
+  }
+  const sharedMap = roomHostMap(state.remoteStates);
   if (!localIsHost && sharedMap && sharedMap !== state.mapId) {
     state.mapId = sharedMap;
     renderMapCards();
   }
   const count = countQueuePlayers(state.remoteStates, myId);
   updateQueueUI(count);
-  if (canStartMatch(count)) beginMatch(true);
+  if (count >= state.minPlayers) enterWaitingRoom();
+  if (state.waitingRoom) updateWaitingRoomUI(count);
 }
 
 function clearNetworkListeners() {
   if (state.netUnsubState) state.netUnsubState();
   if (state.netUnsubHit) state.netUnsubHit();
+  if (state.netUnsubRoomStatus) state.netUnsubRoomStatus();
   state.netUnsubState = null;
   state.netUnsubHit = null;
+  state.netUnsubRoomStatus = null;
 }
 
-function cancelQueue(message = 'QUEUE CANCELLED') {
+function cancelQueue(message = 'ROOM LEFT', detail = 'Host a room or enter a five-character code to join one.') {
   state.queueGeneration++;
   state.queueing = false;
   state.onlineMatch = false;
   state.netReady = false;
   state.remoteStates = [];
+  state.roomCode = '';
+  state.roomId = 'arena-demo';
+  state.minPlayers = Number($('room-min-players').value) || DEFAULT_MIN_PLAYERS;
+  state.roomPlayerCount = 1;
+  state.waitingRoom = false;
+  state.roomStarted = false;
   clearNetworkListeners();
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
+  $('waiting-room-screen').classList.add('hidden');
+  $('lobby-shell').classList.remove('hidden');
+  $('room-session-panel').classList.add('hidden');
   updateQueueUI(1);
   $('queue-status').textContent = message;
-  $('queue-detail').textContent = 'Choose Find Match to search again, or practice against bots.';
+  $('queue-detail').textContent = detail;
 }
 
-async function joinGame() {
-  if (state.queueing) { cancelQueue(); return; }
-  if (state.started || state.roundEnded) return;
+async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS) {
+  if (state.started || state.roundEnded) return false;
+  if (state.queueing) cancelQueue('SWITCHING ROOMS');
   const net = window.ArenaNet;
   if (!net || typeof net.join !== 'function') {
     $('queue-status').textContent = 'NETWORK UNAVAILABLE';
-    $('queue-detail').textContent = 'PeerJS could not load. Use Practice vs Bots or try again later.';
-    return;
+    $('queue-detail').textContent = 'PeerJS could not load. Reload the game or use Practice vs Bots.';
+    return false;
   }
   clearNetworkListeners();
   state.queueGeneration++;
   const generation = state.queueGeneration;
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
-  state.roomId = new URLSearchParams(location.search).get('room') || 'arena-ledger-ffa';
+  state.roomCode = code;
+  state.roomId = `arena-${code.toLowerCase()}`;
+  state.minPlayers = mode === 'host' ? minimum : DEFAULT_MIN_PLAYERS;
   state.level = levelForXp(state.xp);
   state.queueing = true;
   state.onlineMatch = true;
   state.netReady = false;
+  state.roomStarted = false;
+  state.waitingRoom = false;
+  state.roomPlayerCount = 1;
   state.remoteStates = [];
   state.lastBroadcast = 0;
   state.queueLastBroadcast = 0;
-  $('queue-status').textContent = 'CONNECTING TO ROOM';
-  $('queue-detail').textContent = 'Searching for compatible players in the shared FFA room…';
+  $('lobby-shell').classList.remove('hidden');
+  $('waiting-room-screen').classList.add('hidden');
+  $('queue-status').textContent = mode === 'host' ? 'CREATING ROOM…' : 'JOINING ROOM…';
+  $('queue-detail').textContent = `Connecting to room ${code}.`;
   updateQueueUI(1);
   state.netUnsubState = typeof net.onState === 'function'
-    ? net.onState((players) => { state.remoteStates = Array.isArray(players) ? players : []; }) : null;
+    ? net.onState((players) => {
+      state.remoteStates = Array.isArray(players) ? players : [];
+      refreshQueue();
+    }) : null;
   state.netUnsubHit = typeof net.onHit === 'function' ? net.onHit(handleIncomingHit) : null;
+  state.netUnsubRoomStatus = typeof net.onRoomStatus === 'function'
+    ? net.onRoomStatus((event) => {
+      if (event?.type === 'full' && state.queueing) {
+        cancelQueue('ROOM FULL', 'This room has reached its 100-player connection limit. Ask the host for another room code.');
+      }
+    }) : null;
   let timeoutId;
   const timeout = new Promise((resolve) => { timeoutId = setTimeout(() => resolve(false), 15000); });
   let joined = false;
@@ -1911,24 +2024,93 @@ async function joinGame() {
     joined = await Promise.race([net.join(state.roomId, {
       protocol: QUEUE_PROTOCOL, id: myId, name: state.callsign,
       queueing: true, inMatch: false, mapId: state.mapId, weapon: state.weaponId,
-      charId: state.charId, maxHp: characterById(state.charId).hp
-    }), timeout]);
+      charId: state.charId, maxHp: characterById(state.charId).hp,
+      roomMinPlayers: state.minPlayers, roomStarted: false
+    }, { mode }), timeout]);
   } catch (err) { joined = false; }
   finally { clearTimeout(timeoutId); }
-  if (generation !== state.queueGeneration || !state.queueing) return;
+  if (generation !== state.queueGeneration || !state.queueing) return false;
   if (!joined) {
-    cancelQueue('ROOM CONNECTION FAILED');
-    $('queue-detail').textContent = 'Could not connect to PeerJS. Check your connection, then try again.';
-    return;
+    cancelQueue('ROOM CONNECTION FAILED', 'Check the code, internet connection, and PeerJS availability, then try again.');
+    return false;
+  }
+  const status = typeof net.status === 'function' ? net.status() : {};
+  if (mode === 'host' && !status.isHost) {
+    cancelQueue('ROOM CODE ALREADY IN USE', 'Choose Host Game again to generate a fresh code.');
+    return false;
+  }
+  if (mode === 'join' && status.isHost) {
+    cancelQueue('HOST NOT FOUND', 'The code does not currently have a host. Ask the host to open the room first.');
+    return false;
   }
   state.netReady = true;
-  broadcastState(performance.now());
+  broadcastState(performance.now(), true);
   refreshQueue();
+  return true;
+}
+
+async function createRoom() {
+  if (state.queueing || state.started || state.roundEnded) return;
+  const minimum = Number($('room-min-players').value);
+  if (!Number.isInteger(minimum) || minimum < MIN_ROOM_PLAYERS || minimum > MAX_ROOM_PLAYERS) {
+    $('queue-status').textContent = 'INVALID PLAYER MINIMUM';
+    $('queue-detail').textContent = 'Choose a whole number from 2 to 100.';
+    return;
+  }
+  const code = randomRoomCode();
+  await connectToRoom(code, 'host', minimum);
+}
+
+async function joinRoom() {
+  if (state.queueing || state.started || state.roundEnded) return;
+  const code = normalizeRoomCode($('room-code-input').value);
+  if (!code) {
+    $('queue-status').textContent = 'INVALID ROOM CODE';
+    $('queue-detail').textContent = 'Enter exactly five letters or numbers.';
+    $('room-code-input').focus();
+    return;
+  }
+  $('room-code-input').value = code;
+  await connectToRoom(code, 'join');
+}
+
+async function copyRoomInvite() {
+  if (!state.roomCode) return;
+  const invite = new URL(location.href);
+  invite.searchParams.set('room', state.roomCode);
+  const text = invite.toString();
+  try {
+    await navigator.clipboard.writeText(text);
+    $('room-session-detail').textContent = 'Invite link copied. Share it so players can enter this room code.';
+    $('waiting-room-status').textContent = 'Invite link copied to clipboard.';
+  } catch (error) {
+    window.prompt('Copy this Arena room invite link:', text);
+  }
+}
+
+function startHostedMatch() {
+  if (!state.queueing || !state.waitingRoom || state.started || state.roundEnded) return;
+  const net = window.ArenaNet;
+  const isHost = !!(net && typeof net.status === 'function' && net.status().isHost);
+  if (!isHost) {
+    $('waiting-room-status').textContent = 'Only the room host can start the match.';
+    return;
+  }
+  const count = countQueuePlayers(state.remoteStates, myId);
+  if (!canStartMatch(count, state.minPlayers)) {
+    updateWaitingRoomUI(count);
+    return;
+  }
+  state.roomStarted = true;
+  broadcastState(performance.now(), true);
+  beginMatch(true);
 }
 
 function beginMatch(online) {
   if (state.started || state.roundEnded) return;
   state.queueing = false;
+  state.waitingRoom = false;
+  if (online) state.roomStarted = true;
   state.onlineMatch = !!online;
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
   state.level = levelForXp(state.xp);
@@ -2159,7 +2341,19 @@ window.addEventListener('resize', () => {
   lobbyCamera.updateProjectionMatrix();
 });
 
-$('join-btn').addEventListener('click', () => { joinGame().catch((err) => console.error(err)); });
+$('host-room-btn').addEventListener('click', () => { createRoom().catch((err) => console.error(err)); });
+$('join-room-btn').addEventListener('click', () => { joinRoom().catch((err) => console.error(err)); });
+$('room-code-input').addEventListener('input', () => {
+  $('room-code-input').value = $('room-code-input').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+});
+$('room-code-input').addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') joinRoom().catch((err) => console.error(err));
+});
+$('copy-room-link-btn').addEventListener('click', () => { copyRoomInvite().catch(() => {}); });
+$('waiting-room-copy-btn').addEventListener('click', () => { copyRoomInvite().catch(() => {}); });
+$('leave-room-btn').addEventListener('click', () => cancelQueue());
+$('waiting-room-leave-btn').addEventListener('click', () => cancelQueue());
+$('waiting-room-start-btn').addEventListener('click', startHostedMatch);
 $('practice-btn').addEventListener('click', startPractice);
 $('char-select').addEventListener('change', () => {
   state.charId = characterById($('char-select').value).id;
@@ -2252,7 +2446,11 @@ function frame(now) {
   }
 }
 
-state.roomId = new URLSearchParams(location.search).get('room') || 'arena-ledger-ffa';
+state.roomId = 'arena-demo';
+const inviteCode = normalizeRoomCode(new URLSearchParams(location.search).get('room'));
+if (inviteCode) {
+  $('room-code-input').value = inviteCode;
+}
 $('callsign').value = state.callsign;
 buildLobbyStage();
 renderMapCards();
@@ -2263,8 +2461,9 @@ loadGameAudio();
 loadSoldierModel();
 loadWeaponModels();
 updateQueueUI(1);
+if (inviteCode) $('queue-detail').textContent = `Invite code ${inviteCode} is ready. Click Join Room to connect.`;
 initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, beginMatch, countQueuePlayers, canStartMatch, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
 requestAnimationFrame(frame);
