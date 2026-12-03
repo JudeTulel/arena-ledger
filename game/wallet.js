@@ -85,6 +85,15 @@
     return response;
   }
 
+  function isAlreadyConnected(response) {
+    var details = typeof response === 'string'
+      ? response
+      : [response && response.type, response && response.message, response && response.log,
+        response && friendlyError(response.error), response && friendlyError(response.Error),
+        response && friendlyError(response)].join(' ');
+    return /already[\s_-]+connected/i.test(details) || /ALREADY_CONNECTED/i.test(details);
+  }
+
   function extractTxHash(response) {
     var data = responseData(response) || {};
     return data.hash || data.txHash || data.txhash || response.hash || response.txHash || response.txhash || null;
@@ -127,6 +136,51 @@
     return { account: account, network: network };
   }
 
+  async function hydrateAccount(adena) {
+    var results = await Promise.all([adena.GetNetwork(), adena.GetAccount()]);
+    var verified = requireNetworkMatch(results[0], results[1]);
+    currentAddress = verified.account.address;
+    currentAccount = verified.account;
+    currentNetwork = verified.network;
+    return {
+      ok: true,
+      address: currentAddress,
+      shortAddress: shorten(currentAddress),
+      account: currentAccount,
+      network: currentNetwork,
+      chainId: selectedNetwork().chainId
+    };
+  }
+
+  async function restore() {
+    var adena = getAdena();
+    if (!adena) {
+      currentAddress = null;
+      currentAccount = null;
+      currentNetwork = null;
+      return { ok: false, address: null, reason: 'not-connected', error: 'Adena was not detected.' };
+    }
+    if (typeof adena.GetAccount !== 'function' || typeof adena.GetNetwork !== 'function') {
+      return { ok: false, address: null, reason: 'not-connected', error: 'This Adena version is missing account or network methods.' };
+    }
+    try {
+      // Adena keeps approved sites in its own whitelist; read the approved
+      // account directly so page refreshes do not trigger another approval.
+      return await hydrateAccount(adena);
+    } catch (error) {
+      currentAddress = null;
+      currentAccount = null;
+      var message = friendlyError(error);
+      return {
+        ok: false,
+        address: null,
+        reason: /^Adena is on /.test(message) ? 'wrong-network' : 'not-connected',
+        error: message,
+        network: currentNetwork
+      };
+    }
+  }
+
   async function connect() {
     var adena = getAdena();
     if (!adena) {
@@ -141,20 +195,17 @@
       return { ok: false, address: null, error: 'This Adena version is missing a required connection, account, or network method.' };
     }
     try {
-      assertWalletSuccess(await adena.AddEstablish(NETWORK_CONFIG.siteName), 'AddEstablish');
-      var results = await Promise.all([adena.GetNetwork(), adena.GetAccount()]);
-      var verified = requireNetworkMatch(results[0], results[1]);
-      currentAddress = verified.account.address;
-      currentAccount = verified.account;
-      currentNetwork = verified.network;
-      return {
-        ok: true,
-        address: currentAddress,
-        shortAddress: shorten(currentAddress),
-        account: currentAccount,
-        network: currentNetwork,
-        chainId: selectedNetwork().chainId
-      };
+      var establishment;
+      var alreadyConnected = false;
+      try {
+        establishment = await adena.AddEstablish(NETWORK_CONFIG.siteName, [selectedNetwork().chainId]);
+        alreadyConnected = isAlreadyConnected(establishment);
+      } catch (error) {
+        if (!isAlreadyConnected(error)) throw error;
+        alreadyConnected = true;
+      }
+      if (!alreadyConnected) assertWalletSuccess(establishment, 'AddEstablish');
+      return await hydrateAccount(adena);
     } catch (error) {
       if (currentAddress == null) currentAccount = null;
       return { ok: false, address: null, error: friendlyError(error), network: currentNetwork };
@@ -347,6 +398,7 @@
     getShortAddress: function () { return shorten(currentAddress); },
     isConnected: function () { return !!currentAddress; },
     connect: connect,
+    restore: restore,
     disconnect: disconnect,
     status: status,
     readCredits: readCredits,

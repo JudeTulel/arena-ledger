@@ -1331,6 +1331,8 @@ function returnToLobby() {
   state.netReady = false;
   state.onlineMatch = false;
   state.queueing = false;
+  state.shooting = false;
+  keys.clear();
   state.autoRespawn = false;
   state.started = false;
   state.roundEnded = false;
@@ -1341,6 +1343,7 @@ function returnToLobby() {
   if (document.pointerLockElement) document.exitPointerLock();
   $('respawn-overlay').classList.add('hidden');
   $('resume-overlay').classList.add('hidden');
+  $('match-end-overlay').classList.add('hidden');
   $('hud').classList.add('hidden');
   $('start-screen').classList.remove('hidden');
   createLobbyPreviews();
@@ -1963,9 +1966,24 @@ async function refreshRealmPanel() {
     $('realm-runs').textContent = '—';
     $('realm-pool').textContent = '—';
     $('realm-credits').textContent = '—';
+    $('wallet-address').textContent = wallet.isConnected()
+      ? 'CONNECTED · ' + wallet.getShortAddress()
+      : 'WALLET DISCONNECTED';
     setWalletStatus('Could not read the Aim Ledger realm: ' + (error.message || String(error)), 'error');
   }
   refreshRealmActionState();
+}
+async function initializeWallet() {
+  const wallet = window.ArenaWallet;
+  if (!wallet) {
+    await refreshRealmPanel();
+    return;
+  }
+  const restored = await wallet.restore();
+  await refreshRealmPanel();
+  if (!restored.ok && restored.reason === 'wrong-network') {
+    setWalletStatus(restored.error, 'error');
+  }
 }
 async function connectAdena() {
   const wallet = window.ArenaWallet;
@@ -2198,7 +2216,7 @@ loadGameAudio();
 loadSoldierModel();
 loadWeaponModels();
 updateQueueUI(1);
-refreshRealmPanel();
+initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
 
 // Small inspection surface for demos and automated smoke tests.
 window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, beginMatch, countQueuePlayers, canStartMatch, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
