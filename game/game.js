@@ -154,6 +154,9 @@ let muzzleLight = null;
 let toastTimer = 0;
 const audioBuffers = new Map();
 const activeSounds = new WeakMap();
+const cleanedSounds = new WeakSet();
+let playerFireSound = null;
+let playerFireSoundEntity = null;
 const SOUND_FILES = {
   ouch: 'ouch.mp3',
   singleShot: 'singleShot.mp3',
@@ -179,7 +182,7 @@ async function loadGameAudio() {
   }));
 }
 
-function playSound(name, entity, volume = 0.7) {
+function playSound(name, entity, volume = 0.7, loop = false) {
   const buffer = audioBuffers.get(name);
   const parent = entity?.group;
   if (!buffer || !parent) return;
@@ -199,6 +202,7 @@ function playSound(name, entity, volume = 0.7) {
 
   const sound = new THREE.PositionalAudio(audioListener);
   sound.setBuffer(buffer);
+  sound.setLoop(loop);
   sound.setRefDistance(5);
   sound.setMaxDistance(48);
   sound.setRolloffFactor(1);
@@ -214,26 +218,62 @@ function playSound(name, entity, volume = 0.7) {
       const onEnded = source.onended;
       source.onended = function (event) {
         if (onEnded) onEnded.call(this, event);
-        parent.remove(sound);
-        sound.disconnect();
-        sameSound.delete(sound);
+        cleanupSound(sound, entity, name);
       };
     }
+    return sound;
   } catch (err) {
-    parent.remove(sound);
-    sound.disconnect();
-    sameSound.delete(sound);
+    cleanupSound(sound, entity, name);
+    return null;
   }
+}
+
+function cleanupSound(sound, entity, name) {
+  if (!sound || cleanedSounds.has(sound)) return;
+  cleanedSounds.add(sound);
+  if (sound.parent) sound.parent.remove(sound);
+  sound.disconnect();
+  activeSounds.get(entity)?.get(name)?.delete(sound);
+  if (playerFireSound === sound) {
+    playerFireSound = null;
+    playerFireSoundEntity = null;
+  }
+}
+
+function startPlayerFireSound() {
+  if (playerFireSound?.isPlaying) return;
+  if (playerFireSound) stopPlayerFireSound();
+  const entity = state.playerAvatar;
+  if (!entity) return;
+  const sound = playSound('rapidFire', entity, 0.62, true);
+  if (sound) {
+    playerFireSound = sound;
+    playerFireSoundEntity = entity;
+  }
+}
+
+function stopPlayerFireSound() {
+  const sound = playerFireSound;
+  const entity = playerFireSoundEntity;
+  if (!sound) return;
+  playerFireSound = null;
+  playerFireSoundEntity = null;
+  if (sound.isPlaying) sound.stop();
+  cleanupSound(sound, entity, 'rapidFire');
+}
+
+function releasePlayerTrigger() {
+  state.shooting = false;
+  stopPlayerFireSound();
 }
 
 function stopEntitySounds(entity) {
   const entitySounds = activeSounds.get(entity);
   if (!entitySounds) return;
-  for (const sounds of entitySounds.values()) {
-    for (const sound of sounds) {
+  for (const [name, sounds] of entitySounds) {
+    for (const sound of Array.from(sounds)) {
       if (sound.isPlaying) sound.stop();
-      entity.group.remove(sound);
-      sound.disconnect();
+      cleanupSound(sound, entity, name);
     }
     sounds.clear();
   }
@@ -893,6 +933,7 @@ function buildViewModel() {
 function selectWeapon(id) {
   const w = weaponById(id);
   if (w.level > state.level || state.dead) return;
+  stopPlayerFireSound();
   state.weaponId = id;
   state.ammo = w.magazine;
   state.reloading = 0;
@@ -911,6 +952,7 @@ function selectWeapon(id) {
 function startReload() {
   const w = weaponById(state.weaponId);
   if (!state.started || state.dead || state.reloading > 0 || state.ammo >= w.magazine) return;
+  stopPlayerFireSound();
   state.reloading = w.reload;
   playSound('reload', state.playerAvatar, 0.72);
   if (state.playerAvatar) playClip(state.playerAvatar, state.playerSpeed > 0.1 ? 'reloadwalk' : 'reload');
@@ -1171,7 +1213,8 @@ function attemptFire(now) {
   state.shotSeq++;
   state.recoil = 1;
   state.muzzle = 1;
-  playSound(w.auto ? 'rapidFire' : 'singleShot', state.playerAvatar, w.auto ? 0.62 : 0.78);
+  if (w.auto) startPlayerFireSound();
+  else playSound('singleShot', state.playerAvatar, 0.78);
   if (state.playerAvatar) playClip(state.playerAvatar, state.playerSpeed > 0.1 ? 'shootwalk' : 'shoot');
 
   const origin = camera.position.clone();
@@ -1273,7 +1316,7 @@ function killPlayer() {
   saveDemoTokens();
   state.dead = true;
   state.hp = 0;
-  state.shooting = false;
+  releasePlayerTrigger();
   playSound('deathSound', state.playerAvatar, 0.9);
   if (document.pointerLockElement) document.exitPointerLock();
   state.autoRespawn = canAutoRespawn(balanceAtDeath);
@@ -1300,7 +1343,7 @@ function endMatch(now = performance.now()) {
   if (!state.started || state.roundEnded) return;
   state.started = false;
   state.roundEnded = true;
-  state.shooting = false;
+  releasePlayerTrigger();
   state.dashTimer = 0;
   state.slideTimer = 0;
   keys.clear();
@@ -1331,7 +1374,7 @@ function returnToLobby() {
   state.netReady = false;
   state.onlineMatch = false;
   state.queueing = false;
-  state.shooting = false;
+  releasePlayerTrigger();
   keys.clear();
   state.autoRespawn = false;
   state.started = false;
@@ -2087,13 +2130,17 @@ document.addEventListener('mousedown', (e) => {
   state.shooting = true;
   attemptFire(performance.now());
 });
-document.addEventListener('mouseup', (e) => { if (e.button === 0) state.shooting = false; });
+document.addEventListener('mouseup', (e) => { if (e.button === 0) releasePlayerTrigger(); });
 
 document.addEventListener('pointerlockchange', () => {
   if (!state.started) return;
   const locked = document.pointerLockElement === canvas;
   $('resume-overlay').classList.toggle('hidden', locked);
-  if (!locked) state.shooting = false;
+  if (!locked) releasePlayerTrigger();
+});
+window.addEventListener('blur', releasePlayerTrigger);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) releasePlayerTrigger();
 });
 
 canvas.addEventListener('click', () => {
