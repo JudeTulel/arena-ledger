@@ -125,6 +125,7 @@ const state = {
   matchId: '',
   roomId: 'arena-demo',
   roomCode: '',
+  queueType: '',
   minPlayers: DEFAULT_MIN_PLAYERS,
   roomPlayerCount: 1,
   waitingRoom: false,
@@ -1383,6 +1384,7 @@ function returnToLobby() {
   state.onlineMatch = false;
   state.queueing = false;
   state.roomCode = '';
+  state.queueType = '';
   state.roomId = 'arena-demo';
   state.minPlayers = DEFAULT_MIN_PLAYERS;
   state.roomPlayerCount = 1;
@@ -1857,15 +1859,16 @@ function randomRoomCode() {
 function updateQueueUI(count) {
   const visibleCount = Math.max(1, Number(count) || 1);
   const minimum = state.minPlayers;
+  const publicQueue = state.queueing && state.queueType === 'public';
   state.roomPlayerCount = visibleCount;
   $('queue-count').textContent = String(visibleCount);
   $('queue-min-count').textContent = String(minimum);
   $('queue-fill').style.width = `${Math.min(100, (visibleCount / minimum) * 100)}%`;
-  $('queue-room').textContent = state.roomCode ? `ROOM · ${state.roomCode}` : 'ROOM · NOT CONNECTED';
+  $('queue-room').textContent = publicQueue ? 'ROOM · PUBLIC FFA' : state.roomCode ? `ROOM · ${state.roomCode}` : 'ROOM · NOT CONNECTED';
 
   const net = window.ArenaNet;
   const isHost = !!(net && typeof net.status === 'function' && net.status().isHost);
-  $('room-session-panel').classList.toggle('hidden', !state.queueing);
+  $('room-session-panel').classList.toggle('hidden', !state.queueing || publicQueue);
   $('room-code-display').textContent = state.roomCode || '-----';
   $('room-session-label').textContent = isHost ? 'YOUR ROOM · HOST' : 'ROOM JOINED';
   const remaining = Math.max(0, minimum - visibleCount);
@@ -1876,15 +1879,24 @@ function updateQueueUI(count) {
   $('join-room-btn').disabled = state.queueing || state.started || state.roundEnded;
   $('room-min-players').disabled = state.queueing || state.started || state.roundEnded;
   $('room-code-input').disabled = state.queueing || state.started || state.roundEnded;
+  $('find-match-btn').disabled = (state.queueing && !publicQueue) || state.started || state.roundEnded;
+  $('find-match-btn').innerHTML = publicQueue
+    ? '<span class="join-glyph">×</span> CANCEL SEARCH'
+    : '<span class="join-glyph">▶</span> JOIN GAME <small>PUBLIC MATCHMAKING · 5 TO START</small>';
 
   if (state.queueing) {
-    $('queue-status').textContent = `ROOM OPEN · ${visibleCount} / ${minimum}`;
-    $('queue-detail').textContent = state.waitingRoom
-      ? 'Waiting room is open. The host can launch when ready; more players may still join.'
-      : `Waiting for ${remaining} more player${remaining === 1 ? '' : 's'} to open the waiting room.`;
+    if (publicQueue) {
+      $('queue-status').textContent = `PUBLIC MATCHMAKING · ${visibleCount} / ${minimum}`;
+      $('queue-detail').textContent = `Waiting for ${remaining} more player${remaining === 1 ? '' : 's'} in the shared FFA queue. The match starts automatically at five.`;
+    } else {
+      $('queue-status').textContent = `ROOM OPEN · ${visibleCount} / ${minimum}`;
+      $('queue-detail').textContent = state.waitingRoom
+        ? 'Waiting room is open. The host can launch when ready; more players may still join.'
+        : `Waiting for ${remaining} more player${remaining === 1 ? '' : 's'} to open the waiting room.`;
+    }
   } else {
     $('queue-status').textContent = 'HOST OR JOIN A ROOM';
-    $('queue-detail').textContent = 'Set a minimum and host, or enter a five-character room code.';
+    $('queue-detail').textContent = 'Join the public five-player queue, host a room, or enter a five-character room code.';
   }
 }
 
@@ -1907,6 +1919,7 @@ function updateWaitingRoomUI(count = state.roomPlayerCount) {
 }
 
 function enterWaitingRoom() {
+  if (state.queueType === 'public') return;
   if (!state.waitingRoom) {
     state.waitingRoom = true;
     $('lobby-shell').classList.add('hidden');
@@ -1939,6 +1952,11 @@ function refreshQueue() {
   }
   const count = countQueuePlayers(state.remoteStates, myId);
   updateQueueUI(count);
+  if (state.queueType === 'public' && canStartMatch(count, DEFAULT_MIN_PLAYERS)) {
+    beginMatch(true);
+    return;
+  }
+  if (state.queueType === 'public') return;
   if (count >= state.minPlayers) enterWaitingRoom();
   if (state.waitingRoom) updateWaitingRoomUI(count);
 }
@@ -1959,6 +1977,7 @@ function cancelQueue(message = 'ROOM LEFT', detail = 'Host a room or enter a fiv
   state.netReady = false;
   state.remoteStates = [];
   state.roomCode = '';
+  state.queueType = '';
   state.roomId = 'arena-demo';
   state.minPlayers = Number($('room-min-players').value) || DEFAULT_MIN_PLAYERS;
   state.roomPlayerCount = 1;
@@ -1987,8 +2006,10 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS) {
   state.queueGeneration++;
   const generation = state.queueGeneration;
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
-  state.roomCode = code;
-  state.roomId = `arena-${code.toLowerCase()}`;
+  const publicQueue = mode === 'auto';
+  state.roomCode = publicQueue ? '' : code;
+  state.queueType = publicQueue ? 'public' : 'private';
+  state.roomId = publicQueue ? 'arena-ledger-ffa' : `arena-${code.toLowerCase()}`;
   state.minPlayers = mode === 'host' ? minimum : DEFAULT_MIN_PLAYERS;
   state.level = levelForXp(state.xp);
   state.queueing = true;
@@ -2002,8 +2023,8 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS) {
   state.queueLastBroadcast = 0;
   $('lobby-shell').classList.remove('hidden');
   $('waiting-room-screen').classList.add('hidden');
-  $('queue-status').textContent = mode === 'host' ? 'CREATING ROOM…' : 'JOINING ROOM…';
-  $('queue-detail').textContent = `Connecting to room ${code}.`;
+  $('queue-status').textContent = publicQueue ? 'CONNECTING TO PUBLIC MATCHMAKING…' : mode === 'host' ? 'CREATING ROOM…' : 'JOINING ROOM…';
+  $('queue-detail').textContent = publicQueue ? 'Connecting to the shared five-player FFA queue…' : `Connecting to room ${code}.`;
   updateQueueUI(1);
   state.netUnsubState = typeof net.onState === 'function'
     ? net.onState((players) => {
@@ -2074,6 +2095,17 @@ async function joinRoom() {
   await connectToRoom(code, 'join');
 }
 
+async function joinGame() {
+  if (state.queueing) {
+    if (state.queueType === 'public') {
+      cancelQueue('QUEUE CANCELLED', 'Join the public queue again, host a room, or enter a room code.');
+    }
+    return;
+  }
+  if (state.started || state.roundEnded) return;
+  await connectToRoom('', 'auto', DEFAULT_MIN_PLAYERS);
+}
+
 async function copyRoomInvite() {
   if (!state.roomCode) return;
   const invite = new URL(location.href);
@@ -2141,6 +2173,8 @@ function toggleCameraMode() {
 function startPractice() {
   if (state.queueing) cancelQueue('PRACTICE MODE');
   state.roomId = 'local-practice';
+  state.roomCode = '';
+  state.queueType = '';
   state.netReady = false;
   state.remoteStates = [];
   beginMatch(false);
@@ -2343,6 +2377,7 @@ window.addEventListener('resize', () => {
 
 $('host-room-btn').addEventListener('click', () => { createRoom().catch((err) => console.error(err)); });
 $('join-room-btn').addEventListener('click', () => { joinRoom().catch((err) => console.error(err)); });
+$('find-match-btn').addEventListener('click', () => { joinGame().catch((err) => console.error(err)); });
 $('room-code-input').addEventListener('input', () => {
   $('room-code-input').value = $('room-code-input').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
 });
@@ -2465,5 +2500,5 @@ if (inviteCode) $('queue-detail').textContent = `Invite code ${inviteCode} is re
 initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
 requestAnimationFrame(frame);

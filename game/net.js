@@ -20,7 +20,7 @@
  *
  * Design notes:
  *  - One host per room. The host claims the deterministic PeerJS id
- *    "arena_<room>"; an "id-taken" error makes a newcomer fall back to a
+ *    "arena_<room>"; a duplicate-id error makes a newcomer fall back to a
  *    random-id guest that connects to that host. No listAllPeers required.
  *  - The host relays state/hit messages between guests and injects its own.
  *  - Outbound state is throttled to ~20 Hz; inbound delivery is coalesced to
@@ -198,10 +198,10 @@
       // Relay to every other guest, and tell the sender about the host itself.
       for (var pid in guestConns) {
         if (!Object.prototype.hasOwnProperty.call(guestConns, pid)) continue;
-        if (pid !== fromPeerId) safeSend(guestConns[pid], msg);
+        if (pid !== fromPeerId) safeSend(guestConns[pid], { t: 'state', state: st, peerId: fromPeerId });
       }
       var mine = pendingState || localPlayer;
-      if (mine && guestConns[fromPeerId]) safeSend(guestConns[fromPeerId], { t: 'state', state: mine });
+      if (mine && guestConns[fromPeerId]) safeSend(guestConns[fromPeerId], { t: 'state', state: mine, peerId: hostId });
     }
     scheduleDelivery();
   }
@@ -210,13 +210,13 @@
   function wireConnection(conn, peerId, isHostLink) {
     conn.on('open', function () {
       var mine = pendingState || localPlayer;
-      if (mine) safeSend(conn, { t: 'state', state: mine });
+      if (mine) safeSend(conn, { t: 'state', state: mine, peerId: isHost ? hostId : undefined });
     });
 
     conn.on('data', function (data) {
       if (!data || typeof data !== 'object') return;
       if (data.t === 'state') {
-        handleState(data, peerId);
+        handleState(data, !isHost && data.peerId ? data.peerId : peerId);
       } else if (data.t === 'hit') {
         if (isHost) {
           routeHit(data, peerId);
@@ -347,7 +347,7 @@
         wireConnection(conn, pid, false);
       });
       peer.on('error', function (err) {
-        if (err && err.type === 'id-taken') {
+        if (err && (err.type === 'id-taken' || err.type === 'unavailable-id')) {
           if (mode === 'host') {
             finish(false);
             return;

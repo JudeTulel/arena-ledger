@@ -8,7 +8,7 @@
   <meta name="gnoconnect:chainid" content="onyx-1" />
   <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=16" />
+  <link rel="stylesheet" href="./style.css?v=17" />
   <script type="importmap">
   {
     "imports": {
@@ -18,7 +18,7 @@
   }
   </script>
   <script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js" defer></script>
-  <script src="./net.js?v=2" defer></script>
+  <script src="./net.js?v=3" defer></script>
 </head>
 <body>
   <div id="game-root"></div>
@@ -92,6 +92,7 @@
             <label class="room-min-field" for="room-min-players"><span>MIN PLAYERS</span><input id="room-min-players" type="number" min="2" max="100" step="1" value="5" /><small>2–100</small></label>
             <button id="host-room-btn" type="button"><span class="join-glyph">▶</span> HOST GAME</button>
             <div class="room-code-field"><label for="room-code-input">ROOM CODE</label><span class="join-room-row"><input id="room-code-input" type="text" maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5-CHAR CODE" autocomplete="off" /><button id="join-room-btn" type="button">JOIN ROOM</button></span></div>
+            <button id="find-match-btn" type="button"><span class="join-glyph">▶</span> JOIN GAME <small>PUBLIC MATCHMAKING · 5 TO START</small></button>
             <button id="practice-btn" type="button">PRACTICE <span>VS BOTS</span></button>
           </div>
           <div id="room-session-panel" class="room-session-panel hidden" aria-live="polite">
@@ -180,6 +181,6 @@
   </div>
 
   <script src="./wallet.js?v=2"></script>
-  <script type="module" src="./game.js?v=19"></script>
+  <script type="module" src="./game.js?v=20"></script>
 </body>
 </html>
