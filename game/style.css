@@ -624,3 +624,117 @@ button { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   #host-room-btn, #join-room-btn, #find-match-btn, .room-session-head button, #waiting-room-start-btn { transition: none; }
 }
+
+/* Lobby layout, readable controls and match HUD */
+#start-screen { overflow-y: auto; overscroll-behavior: contain; }
+.lobby-shell { max-width: 1680px; }
+.brand-mark-large { display: inline-flex; align-items: center; justify-content: center; }
+.brand-mark-large span { margin-left: 0; }
+.arena-menu {
+  display: grid;
+  grid-template-columns: minmax(320px, 400px) minmax(110px, 1fr) minmax(280px, 340px);
+  gap: clamp(12px, 2vw, 34px);
+  padding-block: 22px;
+}
+.menu-copy { width: auto; margin: 0; padding: 0; }
+.menu-copy h1 { margin: 0; font-size: clamp(62px, 5.6vw, 82px); line-height: .86; }
+.menu-copy > p { margin: 18px 0; font-size: 14px; }
+.menu-queue { width: 100%; border-radius: 0 8px 8px 0; background: rgba(9, 14, 16, .82); }
+.queue-meter span { background: var(--arena-accent); box-shadow: none; }
+.queue-copy b, .queue-copy span { font-size: 11px; }
+.queue-copy span { max-width: none; color: #aab9b6; }
+.callsign-field { width: 100%; margin: 14px 0 0; }
+.callsign-field label, .room-min-field > span, .room-code-field > label, .menu-field > span {
+  color: #b1bebc;
+  font-size: 10px;
+}
+#callsign, .room-min-field input, #room-code-input, .menu-field select {
+  min-height: 42px;
+  border-radius: 5px;
+  font-size: 13px;
+}
+#room-code-input::placeholder { color: #97a5a1; font-size: 11px; }
+.match-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+#find-match-btn, #practice-btn, #host-room-btn, #join-room-btn {
+  grid-column: auto;
+  min-width: 0;
+  min-height: 46px;
+  border-radius: 5px;
+  font-size: 11px;
+}
+#find-match-btn, #host-room-btn {
+  background: rgba(9, 14, 16, .9);
+  border-color: var(--line-strong);
+  color: var(--text);
+  box-shadow: none;
+}
+#practice-btn { background: var(--arena-accent); border-color: var(--arena-accent); color: #121811; }
+#find-match-btn small, #practice-btn span {
+  display: block;
+  margin: 3px 0 0;
+  opacity: 1;
+  color: inherit;
+  font-size: 9px;
+}
+.room-actions {
+  grid-template-columns: minmax(0, 1fr) 114px;
+  min-inline-size: 0;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: rgba(9, 14, 16, .8);
+}
+.room-actions legend { padding: 0 6px; color: var(--text); font-size: 11px; font-weight: 800; letter-spacing: 1px; }
+.join-room-row { grid-template-columns: minmax(0, 1fr) 114px; gap: 8px; }
+.stage-label {
+  position: static;
+  align-self: end;
+  justify-self: center;
+  align-items: center;
+  padding: 10px 20px;
+  border-radius: 6px;
+  background: rgba(9, 14, 16, .82);
+  text-align: center;
+}
+.stage-label > i { font-size: 10px; }
+.loadout-panel {
+  width: auto;
+  min-width: 0;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding: 18px;
+  border-radius: 10px;
+  background: rgba(11, 17, 20, .91);
+}
+.panel-head { margin: 0 0 14px; font-size: 24px; }
+.menu-field small, .wallet-status, .realm-note { color: #aab9b3; font-size: 11px; }
+.menu-field > span em, .wallet-address, .realm-stats small { color: #aab9b3; font-size: 9px; }
+.realm-card { border-radius: 6px; }
+.claim-row { grid-template-columns: minmax(0, 1fr) 74px; }
+.claim-row input { min-width: 0; }
+.claim-row input, .claim-row input::placeholder { font-size: 10px; }
+#realm-join-btn, #realm-claim-btn, .room-session-panel p, .lobby-foot { font-size: 10px; }
+.lobby-foot { color: #b0bfba; }
+#start-screen :focus-visible, #resume-btn:focus-visible { outline: 2px solid var(--arena-accent, var(--lime)); outline-offset: 3px; }
+#resume-btn { pointer-events: auto; cursor: pointer; }
+#resume-btn small { color: #a7b8be; }
+.camera-label { margin-bottom: 5px; color: var(--lime); font-size: 9px; font-weight: 800; letter-spacing: 1px; }
+
+@media (max-width: 900px) {
+  .arena-menu { min-height: auto; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .stage-label { display: none; }
+}
+@media (max-width: 650px) {
+  #start-screen { position: fixed; }
+  .arena-menu { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 0; }
+  .menu-copy h1 { font-size: clamp(58px, 15vw, 85px); }
+  .menu-copy > p { max-width: none; }
+  .topbar { gap: 12px; }
+  #wallet-connect-btn { min-height: 40px; font-size: 9px; }
+  .lobby-foot { display: flex; flex-wrap: wrap; }
+  .hud-top-left, .hud-bottom-left { width: calc(57% - 14px); }
+  .hud-top-right, .hud-bottom-right { width: calc(43% - 14px); min-width: 0; }
+  .hud-brand, .sub-stat { flex-wrap: wrap; }
+  .match-clock { top: 135px; left: 50%; transform: translateX(-50%); }
+}

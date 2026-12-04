@@ -8,7 +8,7 @@
   <meta name="gnoconnect:chainid" content="onyx-1" />
   <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=17" />
+  <link rel="stylesheet" href="./style.css?v=18" />
   <script type="importmap">
   {
     "imports": {
@@ -56,6 +56,7 @@
     </section>
 
     <section class="hud-card hud-bottom-right">
+      <div id="hud-camera" class="camera-label">THIRD PERSON</div>
       <div class="weapon-label">CURRENT WEAPON</div>
       <div id="hud-weapon" class="weapon-name">CARBINE</div>
       <div class="ammo-line"><strong id="hud-ammo">30</strong><span class="ammo-sep">/</span><span class="ammo-reserve">∞</span></div>
@@ -71,7 +72,6 @@
           <span><strong>ARENA <b>LEDGER</b></strong><small>FREE-FOR-ALL · ONYX TESTNET</small></span>
         </a>
         <div class="topbar-right">
-          <div class="live-tag"><span class="live-dot"></span><span>HOST-LED ROOMS <b>·</b> MINIMUM 2–100</span></div>
           <div class="network-pill"><i></i><strong data-wallet-network-name>ONYX TESTNET</strong><b data-wallet-chain-id>onyx-1</b></div>
           <button id="wallet-connect-btn" class="wallet-top-btn" type="button">CONNECT ADENA</button>
         </div>
@@ -79,22 +79,24 @@
 
       <section class="arena-menu" aria-label="Arena lobby">
         <div class="menu-copy">
-          <div class="eyebrow"><span></span> DEPLOYMENT BAY · FFA</div>
           <h1>OWN THE<br /><em>ARENA.</em></h1>
-          <p>Pick an operative. Lock your loadout. Be the last one moving.</p>
+          <p>Choose your loadout and deploy into a 60-second free-for-all.</p>
           <div class="menu-queue">
             <div class="queue-count"><strong id="queue-count">1</strong><span>/ <b id="queue-min-count">5</b></span></div>
-            <div class="queue-copy"><b id="queue-status">HOST OR JOIN A ROOM</b><span id="queue-detail">A room waits until its minimum is reached; only the host starts the match.</span></div>
+            <div class="queue-copy" role="status"><b id="queue-status">MULTIPLAYER STATUS</b><span id="queue-detail">Choose a public match or a private room.</span></div>
             <div class="queue-meter" aria-hidden="true"><span id="queue-fill"></span></div>
           </div>
           <div class="callsign-field"><label for="callsign">CALLSIGN</label><input id="callsign" type="text" maxlength="16" spellcheck="false" autocomplete="off" /></div>
-          <div class="menu-actions room-actions">
-            <label class="room-min-field" for="room-min-players"><span>MIN PLAYERS</span><input id="room-min-players" type="number" min="2" max="100" step="1" value="5" /><small>2–100</small></label>
-            <button id="host-room-btn" type="button"><span class="join-glyph">▶</span> HOST GAME</button>
-            <div class="room-code-field"><label for="room-code-input">ROOM CODE</label><span class="join-room-row"><input id="room-code-input" type="text" maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5-CHAR CODE" autocomplete="off" /><button id="join-room-btn" type="button">JOIN ROOM</button></span></div>
-            <button id="find-match-btn" type="button"><span class="join-glyph">▶</span> JOIN GAME <small>PUBLIC MATCHMAKING · 5 TO START</small></button>
+          <div class="match-actions">
+            <button id="find-match-btn" type="button">PUBLIC MATCH <small>5 PLAYERS TO START</small></button>
             <button id="practice-btn" type="button">PRACTICE <span>VS BOTS</span></button>
           </div>
+          <fieldset class="room-actions">
+            <legend>PRIVATE ROOMS</legend>
+            <label class="room-min-field" for="room-min-players"><span>MIN PLAYERS</span><input id="room-min-players" type="number" min="2" max="100" step="1" value="5" /></label>
+            <button id="host-room-btn" type="button">HOST ROOM</button>
+            <div class="room-code-field"><label for="room-code-input">ROOM CODE</label><span class="join-room-row"><input id="room-code-input" type="text" maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5-CHAR CODE" autocomplete="off" /><button id="join-room-btn" type="button">JOIN ROOM</button></span></div>
+          </fieldset>
           <div id="room-session-panel" class="room-session-panel hidden" aria-live="polite">
             <div class="room-session-head"><span id="room-session-label">ROOM OPEN</span><button id="copy-room-link-btn" type="button">COPY INVITE</button></div>
             <strong id="room-code-display">-----</strong>
@@ -103,19 +105,19 @@
           </div>
         </div>
 
-        <div class="stage-label" aria-live="polite"><span>OPERATIVE SELECTED</span><strong id="selected-operator">MARINE</strong><i id="selected-operator-role">BALANCED · 100 HP</i></div>
+        <div class="stage-label" aria-live="polite"><strong id="selected-operator">MARINE</strong><i id="selected-operator-role">BALANCED · 100 HP</i></div>
 
         <aside class="loadout-panel" aria-label="Choose your loadout">
-          <div class="panel-head"><span>READY ROOM</span><b>01 — 03</b></div>
-          <label class="menu-field" for="char-select"><span><i>01</i> OPERATIVE CLASS</span>
+          <h2 class="panel-head">LOADOUT</h2>
+          <label class="menu-field" for="char-select"><span>OPERATIVE CLASS</span>
             <select id="char-select" aria-describedby="char-summary"></select>
             <small id="char-summary"></small>
           </label>
-          <label class="menu-field" for="map-select"><span><i>02</i> ARENA LOCATION</span>
+          <label class="menu-field" for="map-select"><span>ARENA LOCATION</span>
             <select id="map-select" aria-describedby="map-summary"></select>
             <small id="map-summary"></small>
           </label>
-          <label class="menu-field" for="weapon-select"><span><i>03</i> PRIMARY RIFLE <em id="unlock-hint">LEVEL 1 UNLOCKS</em></span>
+          <label class="menu-field" for="weapon-select"><span>PRIMARY WEAPON <em id="unlock-hint">LEVEL 1 UNLOCKS</em></span>
             <select id="weapon-select" aria-describedby="weapon-summary"></select>
             <small id="weapon-summary"></small>
           </label>
@@ -153,7 +155,7 @@
     </section>
   </main>
 
-  <div id="resume-overlay" class="hidden"><div class="resume-box"><span>▶</span> CLICK TO RESUME <small>ESC releases the cursor</small></div></div>
+  <div id="resume-overlay" class="hidden"><button id="resume-btn" class="resume-box" type="button">RESUME MATCH <small>Esc releases the cursor</small></button></div>
   <div id="respawn-overlay" class="hidden">
     <div class="respawn-box">
       <span class="respawn-kicker">COMBAT LOG</span>
@@ -181,6 +183,6 @@
   </div>
 
   <script src="./wallet.js?v=2"></script>
-  <script type="module" src="./game.js?v=20"></script>
+  <script type="module" src="./game.js?v=21"></script>
 </body>
 </html>

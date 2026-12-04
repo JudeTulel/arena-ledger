@@ -32,6 +32,11 @@ const AVATAR_HEIGHT = 1.9;
 const myId = 'PL-' + Math.random().toString(36).slice(2, 8).toUpperCase();
 const keys = new Set();
 const raycaster = new THREE.Raycaster();
+const followRay = new THREE.Ray();
+const followBox = new THREE.Box3();
+const followHit = new THREE.Vector3();
+const CAMERA_CLEARANCE = 0.18;
+let followDistance = Infinity;
 const clock = { last: performance.now() };
 const TOKEN_STORAGE_KEY = 'arena-ledger.demo-tokens.v1';
 function loadDemoTokens() {
@@ -825,29 +830,51 @@ function resetPlayer() {
   state.ammo = weaponById(state.weaponId).magazine;
   state.reloading = 0;
   state.nextFire = performance.now() + 200;
-  camera.position.copy(state.pos);
-  camera.rotation.set(state.pitch, state.yaw, 0);
+  updateFollowCamera(0, true);
 }
 
-function updateFollowCamera(dt) {
-  if (state.thirdPerson) {
-    const offset = new THREE.Vector3(
-      Math.sin(state.yaw) * 4.6 + Math.cos(state.yaw) * 1.3,
-      1.05,
-      Math.cos(state.yaw) * 4.6 - Math.sin(state.yaw) * 1.3
-    );
-    const desired = state.pos.clone().add(offset);
-    if (state.world?.shootables?.length) {
-      raycaster.set(state.pos, offset.clone().normalize());
-      raycaster.far = offset.length();
-      const obstruction = raycaster.intersectObjects(state.world.shootables, false)[0];
-      if (obstruction) desired.copy(state.pos).addScaledVector(offset.normalize(), Math.max(0.65, obstruction.distance - 0.3));
+function clampViewPitch(pitch) {
+  return state.thirdPerson
+    ? THREE.MathUtils.clamp(pitch, -Math.PI / 3, Math.PI * 50 / 180)
+    : THREE.MathUtils.clamp(pitch, -1.45, 1.45);
+}
+
+function updateFollowCamera(dt, snap = false) {
+  camera.rotation.set(state.pitch, state.yaw, 0);
+  if (state.thirdPerson && state.world) {
+    const { bounds, colliders, groundHeight } = state.world;
+    const offset = followRay.direction;
+    // Rotate the boom in pitch and yaw while keeping the shoulder offset lateral.
+    offset.set(1.15, 0, 4.5).applyEuler(camera.rotation);
+    offset.y += 0.65;
+    let permittedDistance = offset.length();
+    offset.normalize();
+    followRay.origin.copy(state.pos);
+    followBox.min.set(bounds.minX + CAMERA_CLEARANCE, groundHeight + CAMERA_CLEARANCE, bounds.minZ + CAMERA_CLEARANCE);
+    followBox.max.set(bounds.maxX - CAMERA_CLEARANCE, Infinity, bounds.maxZ - CAMERA_CLEARANCE);
+    if (followRay.intersectBox(followBox, followHit)) {
+      permittedDistance = Math.min(permittedDistance, followHit.distanceTo(state.pos));
     }
-    camera.position.lerp(desired, Math.min(1, dt * 14));
+
+    for (const collider of colliders) {
+      followBox.copy(collider).expandByScalar(CAMERA_CLEARANCE);
+      const startsInClearance = followBox.containsPoint(state.pos);
+      if (startsInClearance) followBox.copy(collider);
+      if (!followRay.intersectBox(followBox, followHit)) continue;
+      const hitDistance = followBox.containsPoint(state.pos) ? 0 : followHit.distanceTo(state.pos);
+      const safeDistance = startsInClearance ? Math.max(0, hitDistance - CAMERA_CLEARANCE) : hitDistance;
+      permittedDistance = Math.min(permittedDistance, safeDistance);
+    }
+
+    // Retract immediately. Ease only the outward motion so smoothing cannot cross cover.
+    followDistance = snap || permittedDistance < followDistance
+      ? permittedDistance
+      : THREE.MathUtils.damp(followDistance, permittedDistance, 9, dt);
+    camera.position.copy(state.pos).addScaledVector(offset, followDistance);
   } else {
     camera.position.copy(state.pos);
   }
-  camera.rotation.set(state.pitch, state.yaw, 0);
+  if (state.playerAvatar) state.playerAvatar.group.visible = state.thirdPerson && followDistance > 1.35;
 }
 
 function setBotDestination(bot, target) {
@@ -1518,7 +1545,6 @@ function updatePlayer(dt, now) {
     avatar.group.position.set(state.pos.x, state.pos.y - state.eyeHeight, state.pos.z);
     avatar.group.rotation.y = state.yaw;
     avatar.group.scale.y = state.crouching ? 0.78 : 1;
-    avatar.group.visible = state.thirdPerson;
     updateLocomotion(avatar, state.playerSpeed);
   }
   updateFollowCamera(dt);
@@ -1882,7 +1908,7 @@ function updateQueueUI(count) {
   $('find-match-btn').disabled = (state.queueing && !publicQueue) || state.started || state.roundEnded;
   $('find-match-btn').innerHTML = publicQueue
     ? '<span class="join-glyph">×</span> CANCEL SEARCH'
-    : '<span class="join-glyph">▶</span> JOIN GAME <small>PUBLIC MATCHMAKING · 5 TO START</small>';
+    : 'PUBLIC MATCH <small>5 PLAYERS TO START</small>';
 
   if (state.queueing) {
     if (publicQueue) {
@@ -1895,8 +1921,8 @@ function updateQueueUI(count) {
         : `Waiting for ${remaining} more player${remaining === 1 ? '' : 's'} to open the waiting room.`;
     }
   } else {
-    $('queue-status').textContent = 'HOST OR JOIN A ROOM';
-    $('queue-detail').textContent = 'Join the public five-player queue, host a room, or enter a five-character room code.';
+    $('queue-status').textContent = 'MULTIPLAYER STATUS';
+    $('queue-detail').textContent = 'Choose a public match or a private room.';
   }
 }
 
@@ -2158,14 +2184,18 @@ function beginMatch(online) {
   $('hud-room').textContent = state.roomId;
   buildViewModel();
   addFeed((online ? 'QUEUE READY · ' : 'PRACTICE STARTED · ') + getMap(state.mapId).name);
-  $('resume-overlay').classList.toggle('hidden', document.pointerLockElement === canvas);
+  const locked = document.pointerLockElement === canvas;
+  $('resume-overlay').classList.toggle('hidden', locked);
+  if (!locked) $('resume-btn').focus({ preventScroll: true });
   if (!online) requestLock();
   updateHUD();
 }
 
 function toggleCameraMode() {
   state.thirdPerson = !state.thirdPerson;
-  if (state.playerAvatar) state.playerAvatar.group.visible = state.thirdPerson;
+  state.pitch = clampViewPitch(state.pitch);
+  updateFollowCamera(0, true);
+  $('hud-camera').textContent = state.thirdPerson ? 'THIRD PERSON' : 'FIRST PERSON';
   if (viewModel) viewModel.visible = !state.thirdPerson;
   addFeed(state.thirdPerson ? 'THIRD-PERSON FOLLOW' : 'FIRST-PERSON VIEW');
 }
@@ -2318,7 +2348,7 @@ async function claimAimLedgerCredits() {
 document.addEventListener('pointerdown', unlockGameAudio, { passive: true });
 document.addEventListener('keydown', unlockGameAudio);
 document.addEventListener('keydown', (e) => {
-  if (!state.started) return;
+  if (!state.started || state.dead || document.pointerLockElement !== canvas) return;
   keys.add(e.code);
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyE' && !e.repeat) startDash();
@@ -2334,16 +2364,14 @@ document.addEventListener('keyup', (e) => keys.delete(e.code));
 document.addEventListener('mousemove', (e) => {
   if (!state.started || state.dead || document.pointerLockElement !== canvas) return;
   state.yaw -= e.movementX * 0.0021;
-  state.pitch = Math.max(-1.45, Math.min(1.45, state.pitch - e.movementY * 0.0021));
+  state.pitch = clampViewPitch(state.pitch - e.movementY * 0.0021);
 });
 
 document.addEventListener('mousedown', (e) => {
   if (!state.started || e.button !== 0) return;
-  if (document.pointerLockElement !== canvas) {
-    requestLock();
-    return;
-  }
+  if (document.pointerLockElement !== canvas) return;
   state.shooting = true;
+  if (!state.dead) updateFollowCamera(0);
   attemptFire(performance.now());
 });
 document.addEventListener('mouseup', (e) => { if (e.button === 0) releasePlayerTrigger(); });
@@ -2352,13 +2380,21 @@ document.addEventListener('pointerlockchange', () => {
   if (!state.started) return;
   const locked = document.pointerLockElement === canvas;
   $('resume-overlay').classList.toggle('hidden', locked);
-  if (!locked) releasePlayerTrigger();
+  if (!locked) {
+    clearPlayerInput();
+    if (!state.dead) $('resume-btn').focus({ preventScroll: true });
+  }
 });
-window.addEventListener('blur', releasePlayerTrigger);
+function clearPlayerInput() {
+  keys.clear();
+  releasePlayerTrigger();
+}
+window.addEventListener('blur', clearPlayerInput);
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) releasePlayerTrigger();
+  if (document.hidden) clearPlayerInput();
 });
 
+$('resume-btn').addEventListener('click', requestLock);
 canvas.addEventListener('click', () => {
   if (state.started && document.pointerLockElement !== canvas) requestLock();
 });
