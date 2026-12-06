@@ -103,13 +103,19 @@
     try {
       assertWalletSuccess(response, 'Transaction');
       var data = responseData(response) || {};
-      ['checkTx', 'deliverTx'].forEach(function (name) {
-        var result = data[name];
+      var delivery = data.deliverTx || data.deliver_tx;
+      [data.checkTx || data.check_tx, delivery].forEach(function (result) {
+        if (result && (result.error || result.Error)) throw new Error(friendlyError(result.error || result.Error));
         if (result && result.code != null && Number(result.code) !== 0) {
-          throw new Error(result.log || result.raw_log || (name + ' failed (code ' + result.code + ').'));
+          throw new Error(result.log || result.Log || result.raw_log || ('Transaction failed (code ' + result.code + ').'));
         }
       });
-      return { ok: true, txHash: extractTxHash(response), raw: response };
+      var txHash = extractTxHash(response);
+      var confirmed = !!delivery && (data.height != null
+        ? Number(data.height) > 0
+        : delivery.code != null && Number(delivery.code) === 0);
+      if (!confirmed && !txHash) throw new Error('Adena returned no transaction hash or execution receipt.');
+      return { ok: true, confirmed: confirmed, txHash: txHash, raw: response };
     } catch (error) {
       return { ok: false, error: friendlyError(error), raw: response };
     }
@@ -283,13 +289,17 @@
     return { adena: adena, network: selectedNetwork() };
   }
 
-  async function callRealm(func, args, send) {
+  async function callRealm(func, args, send, rewardPath) {
     try {
       var configuredNetwork = selectedNetwork();
       if (!configuredNetwork.realmVerified) {
         throw new Error(configuredNetwork.name + ' realm path has not been verified. Contract writes are disabled until the realm is confirmed on this network.');
       }
       var context = await requireCurrentChain();
+      if (rewardPath && (context.network.chainId !== 'onyx-1' ||
+          !/^gno\.land\/r\/[a-z0-9_]+\/[a-z0-9_]+$/.test(rewardPath))) {
+        throw new Error('Invalid Onyx rewards realm configuration.');
+      }
       if (typeof context.adena.DoContract !== 'function') throw new Error('Adena DoContract is unavailable. Update the extension and reconnect.');
       var response = await context.adena.DoContract({
         messages: [{
@@ -297,7 +307,7 @@
           value: {
             caller: currentAddress,
             send: send || '',
-            pkg_path: context.network.realmPath,
+            pkg_path: rewardPath || context.network.realmPath,
             func: func,
             args: args || []
           }
@@ -305,7 +315,10 @@
         memo: 'Arena Ledger · ' + func
       });
       var result = normalizeTx(response);
-      if (result.ok) result.message = func + ' confirmed by Adena.';
+      if (result.ok) {
+        result.message = func + (result.confirmed ? ' confirmed on ' + context.network.name : ' submitted. Awaiting chain confirmation');
+        if (result.txHash) result.message += ' · ' + result.txHash;
+      }
       return result;
     } catch (error) {
       return { ok: false, error: friendlyError(error) };
@@ -336,8 +349,13 @@
     };
   }
 
-  async function join() {
-    return callRealm('Join', []);
+  async function verifyConnectedAddress(expected) {
+    try {
+      await requireCurrentChain();
+      return currentAddress === expected;
+    } catch (error) {
+      return false;
+    }
   }
 
   async function claim(credits) {
@@ -354,6 +372,19 @@
     } catch (error) {
       return { ok: false, error: friendlyError(error) };
     }
+  }
+
+  async function readRewardView(realm, view) {
+    if (selectedNetwork().chainId !== 'onyx-1') throw new Error('Select Onyx Testnet.');
+    var result = await rpcJSON('/abci_query', {
+      path: '"vm/qrender"',
+      data: '0x' + utf8Hex(realm + ':' + view)
+    });
+    var response = result && result.result && result.result.response;
+    var base = response && (response.ResponseBase || response);
+    if (!base || base.Error) throw new Error('Could not read the configured Onyx rewards realm.');
+    if (!base.Data) return '';
+    return new TextDecoder().decode(Uint8Array.from(atob(base.Data), function (c) { return c.charCodeAt(0); }));
   }
 
   function disconnect() {
@@ -402,9 +433,10 @@
     disconnect: disconnect,
     status: status,
     readCredits: readCredits,
-    join: join,
+    verifyConnectedAddress: verifyConnectedAddress,
     claim: claim,
-    callRealm: callRealm
+    callRealm: callRealm,
+    readRewardView: readRewardView
   };
   applyNetworkMetadata();
 })(typeof window !== 'undefined' ? window : this);

@@ -334,6 +334,7 @@ export const MAPS = [
   {
     id: 'foundry',
     name: 'THE FOUNDRY',
+    preview: './images/theFoundry.png',
     tag: 'CQC / INDOOR',
     blurb: 'Tight rooms, lit corridors and crate cover. Shotguns and SMGs rule here.',
     accent: '#45d7ff',
@@ -342,6 +343,7 @@ export const MAPS = [
   {
     id: 'jungle',
     name: 'VERDANT RUINS',
+    preview: './images/VerdantRuins.png',
     tag: 'FOLIAGE / FOG',
     blurb: 'Dense canopy, moss-bound stone and heavy fog. Stay close to your squad.',
     accent: '#5ee08a',
@@ -350,6 +352,7 @@ export const MAPS = [
   {
     id: 'atoll',
     name: 'SUNKEN ATOLL',
+    preview: './images/sunkenAttoll.png',
     tag: 'OPEN / ISLAND',
     blurb: 'Sun-bleached sand, swaying palms and long sightlines. Bring the rifle.',
     accent: '#ffc857',

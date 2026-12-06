@@ -3,12 +3,13 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#0a0e13" />
+  <meta name="theme-color" content="#141819" />
+  <meta name="arena:rewards-realm" content="" />
   <meta name="gnoconnect:rpc" content="https://rpc.onyx.testnets.gno.land:443" />
   <meta name="gnoconnect:chainid" content="onyx-1" />
   <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=18" />
+  <link rel="stylesheet" href="./style.css?v=31" />
   <script type="importmap">
   {
     "imports": {
@@ -21,7 +22,11 @@
   <script src="./net.js?v=3" defer></script>
 </head>
 <body>
-  <div id="game-root"></div>
+  <div id="game-root">
+    <div id="lobby-background" aria-hidden="true">
+      <div class="operator-cards"><i></i><i></i><i></i></div>
+    </div>
+  </div>
 
   <div id="hud" class="hidden">
     <section class="hud-card hud-top-left">
@@ -73,29 +78,30 @@
         </a>
         <div class="topbar-right">
           <div class="network-pill"><i></i><strong data-wallet-network-name>ONYX TESTNET</strong><b data-wallet-chain-id>onyx-1</b></div>
+          <button class="wallet-top-btn" id="rewards-open-btn" type="button">ONYX MATCHES</button>
           <button id="wallet-connect-btn" class="wallet-top-btn" type="button">CONNECT ADENA</button>
         </div>
       </header>
 
       <section class="arena-menu" aria-label="Arena lobby">
         <div class="menu-copy">
-          <h1>OWN THE<br /><em>ARENA.</em></h1>
-          <p>Choose your loadout and deploy into a 60-second free-for-all.</p>
-          <div class="menu-queue">
-            <div class="queue-count"><strong id="queue-count">1</strong><span>/ <b id="queue-min-count">5</b></span></div>
-            <div class="queue-copy" role="status"><b id="queue-status">MULTIPLAYER STATUS</b><span id="queue-detail">Choose a public match or a private room.</span></div>
-            <div class="queue-meter" aria-hidden="true"><span id="queue-fill"></span></div>
+          <h1>PLAY ARENA</h1>
+          <p>Choose a mode and get into the fight.</p>
+          <div class="match-actions">
+            <div><button id="find-match-btn" type="button">QUICK PLAY</button><small>Find a public match</small></div>
+            <div><button id="practice-btn" type="button">PRACTICE</button><small>Train solo</small></div>
           </div>
           <div class="callsign-field"><label for="callsign">CALLSIGN</label><input id="callsign" type="text" maxlength="16" spellcheck="false" autocomplete="off" /></div>
-          <div class="match-actions">
-            <button id="find-match-btn" type="button">PUBLIC MATCH <small>5 PLAYERS TO START</small></button>
-            <button id="practice-btn" type="button">PRACTICE <span>VS BOTS</span></button>
-          </div>
-          <fieldset class="room-actions">
-            <legend>PRIVATE ROOMS</legend>
-            <label class="room-min-field" for="room-min-players"><span>MIN PLAYERS</span><input id="room-min-players" type="number" min="2" max="100" step="1" value="5" /></label>
-            <button id="host-room-btn" type="button">HOST ROOM</button>
-            <div class="room-code-field"><label for="room-code-input">ROOM CODE</label><span class="join-room-row"><input id="room-code-input" type="text" maxlength="5" pattern="[A-Za-z0-9]{5}" placeholder="5-CHAR CODE" autocomplete="off" /><button id="join-room-btn" type="button">JOIN ROOM</button></span></div>
+          <fieldset class="room-actions" id="room-actions">
+            <legend>PRIVATE ROOM</legend>
+            <div class="room-sections" aria-label="Room setup">
+              <button id="create-room-mode" type="button" aria-pressed="true" aria-controls="room-min-players">Create room</button>
+              <button id="join-room-mode" type="button" aria-pressed="false" aria-controls="room-code-input">Join room</button>
+            </div>
+            <label class="room-min-field" for="room-min-players"><span>MIN PLAYERS</span><input id="room-min-players" type="number" min="3" max="100" step="1" value="3" /></label>
+            <button id="host-room-btn" type="button">CREATE ROOM</button>
+            <label class="room-monetise"><input id="room-monetise" type="checkbox" /> Monetise room (Onyx)</label>
+            <div class="room-code-field"><label class="visually-hidden" for="room-code-input">Room code</label><span class="join-room-row"><input id="room-code-input" type="text" maxlength="12" pattern="[A-Za-z0-9]{5}|[A-Za-z0-9]{12}" placeholder="Enter room code" autocomplete="off" /><button id="join-room-btn" type="button">JOIN ROOM</button></span></div>
           </fieldset>
           <div id="room-session-panel" class="room-session-panel hidden" aria-live="polite">
             <div class="room-session-head"><span id="room-session-label">ROOM OPEN</span><button id="copy-room-link-btn" type="button">COPY INVITE</button></div>
@@ -105,41 +111,56 @@
           </div>
         </div>
 
-        <div class="stage-label" aria-live="polite"><strong id="selected-operator">MARINE</strong><i id="selected-operator-role">BALANCED · 100 HP</i></div>
+        <div class="lobby-stage">
+          <div class="lobby-podium" id="lobby-podium" aria-hidden="true"></div>
+          <div class="operator-carousel" id="operator-carousel" role="group" aria-roledescription="carousel" aria-label="Operator selection">
+            <button class="operator-arrow" id="operator-previous" type="button" aria-label="Previous operator" aria-controls="operator-selection"><span aria-hidden="true">‹</span></button>
+            <div class="stage-label" id="operator-selection" aria-live="polite" aria-atomic="true"><strong id="selected-operator">MARINE</strong><i id="selected-operator-role">100 HP · 7.8 SPEED</i></div>
+            <button class="operator-arrow" id="operator-next" type="button" aria-label="Next operator" aria-controls="operator-selection"><span aria-hidden="true">›</span></button>
+          </div>
+          <section class="menu-field lobby-map">
+            <span id="map-label">ARENA LOCATION</span>
+            <div id="map-carousel" role="group" aria-roledescription="carousel" aria-labelledby="map-label">
+              <div class="map-carousel-stage">
+                <figure class="map-carousel-slide" id="map-slide" aria-live="polite" aria-atomic="true">
+                  <img id="map-preview" alt="" draggable="false" />
+                  <figcaption>
+                    <strong id="map-name"></strong>
+                    <small id="map-tag"></small>
+                    <small id="map-summary"></small>
+                  </figcaption>
+                </figure>
+                <button class="map-carousel-arrow" id="map-previous" type="button" aria-label="Previous arena" aria-controls="map-slide"><span aria-hidden="true">‹</span></button>
+                <button class="map-carousel-arrow" id="map-next" type="button" aria-label="Next arena" aria-controls="map-slide"><span aria-hidden="true">›</span></button>
+              </div>
+            </div>
+          </section>
+        </div>
 
         <aside class="loadout-panel" aria-label="Choose your loadout">
           <h2 class="panel-head">LOADOUT</h2>
-          <label class="menu-field" for="char-select"><span>OPERATIVE CLASS</span>
-            <select id="char-select" aria-describedby="char-summary"></select>
-            <small id="char-summary"></small>
-          </label>
-          <label class="menu-field" for="map-select"><span>ARENA LOCATION</span>
-            <select id="map-select" aria-describedby="map-summary"></select>
-            <small id="map-summary"></small>
-          </label>
-          <label class="menu-field" for="weapon-select"><span>PRIMARY WEAPON <em id="unlock-hint">LEVEL 1 UNLOCKS</em></span>
-            <select id="weapon-select" aria-describedby="weapon-summary"></select>
-            <small id="weapon-summary"></small>
-          </label>
-
-          <section class="realm-card" aria-label="Aim Ledger Onyx realm">
-            <div class="realm-title"><div><span>REALM CONNECTION</span><strong>AIM LEDGER <i>·</i> <span data-wallet-network-short>ONYX</span></strong></div><a data-wallet-realm-link href="https://onyx.testnets.gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/aimledger" target="_blank" rel="noopener noreferrer" aria-label="Open Aim Ledger realm">↗</a></div>
-            <div id="wallet-status" class="wallet-status" aria-live="polite">Connect Adena to read your Onyx realm account.</div>
-            <div id="wallet-address" class="wallet-address">WALLET DISCONNECTED</div>
-            <div class="realm-stats">
-              <div><small>YOUR CREDITS</small><strong id="realm-credits">—</strong></div>
-              <div><small>POOL · GNOT</small><strong id="realm-pool">—</strong></div>
-              <div><small>PLAYERS / RUNS</small><strong><span id="realm-players">—</span><i> / </i><span id="realm-runs">—</span></strong></div>
+          <section class="menu-field">
+            <div class="weapon-preview" id="weapon-preview" aria-hidden="true"></div>
+            <span id="weapon-label"><strong id="selected-weapon">CARBINE</strong><em id="unlock-hint"></em></span>
+            <div class="weapon-stats" role="group" aria-label="Selected weapon stats">
+              <span class="weapon-stat"><span class="weapon-stat-icon damage-icon" aria-hidden="true">☠︎</span><span><span class="weapon-stat-label">Damage</span> <strong id="weapon-damage"></strong></span></span>
+              <span class="weapon-stat" title="Lower spread means higher accuracy"><span class="weapon-stat-icon accuracy-icon" aria-hidden="true"></span><span><span class="weapon-stat-label">Accuracy</span> <strong id="weapon-accuracy"></strong></span></span>
             </div>
-            <div class="realm-actions">
-              <button id="realm-join-btn" type="button" disabled>JOIN REALM</button>
-              <div class="claim-row"><input id="claim-credits" type="number" min="100" max="1000" step="100" placeholder="100-credit increments" aria-label="Number of Aim Ledger credits to claim" /><button id="realm-claim-btn" type="button" disabled>CLAIM</button></div>
-            </div>
-            <p class="realm-note">Score submissions are reserved for validated aim-trainer runs; FPS kills are not sent as scores. Claims pay native GNOT on the configured network.</p>
+            <div class="quick-picks" id="weapon-picks" role="group" aria-labelledby="weapon-label" aria-describedby="weapon-summary"></div>
           </section>
+
+          <button class="wallet-top-btn" id="weapon-details-btn" type="button" aria-haspopup="dialog">View weapon details</button>
         </aside>
       </section>
-      <footer class="lobby-foot"><span id="queue-room">ROOM · ARENA-LEDGER-FFA</span><span data-wallet-network-footer>DEMO TOKENS STAY LOCAL · REALM CREDITS LIVE ON ONYX TESTNET</span><span>WASD · SPACE · SHIFT · E · MOUSE</span></footer>
+      <footer class="lobby-foot">
+        <div class="menu-queue" id="lobby-queue">
+          <div class="queue-count"><strong id="queue-count">1</strong><span>/ <b id="queue-min-count">3</b></span></div>
+          <div class="queue-copy" role="status"><b id="queue-status">READY TO PLAY</b><span id="queue-detail">Public matchmaking available</span></div>
+          <div class="queue-meter" aria-hidden="true"><span id="queue-fill"></span></div>
+        </div>
+        <span class="lobby-controls">WASD MOVE · SPACE JUMP · SHIFT SLIDE · MOUSE AIM</span>
+        <button class="wallet-top-btn" id="realm-open-btn" type="button" aria-haspopup="dialog">Aim Ledger credits</button>
+      </footer>
     </div>
     <section id="waiting-room-screen" class="waiting-room-screen hidden" aria-label="Room waiting area">
       <div class="waiting-room-card">
@@ -147,13 +168,74 @@
         <h1>ROOM <em>READY.</em></h1>
         <p class="waiting-room-intro">Minimum reached. The match will not start until the host chooses to continue. More players can still join with this code.</p>
         <div class="waiting-room-invite"><div><small>SHARE THIS ROOM CODE</small><strong id="waiting-room-code">-----</strong></div><button id="waiting-room-copy-btn" type="button">COPY INVITE</button></div>
-        <div class="waiting-room-count"><strong id="waiting-room-count">1</strong><span>PLAYERS CONNECTED</span><i>MINIMUM <b id="waiting-room-min">5</b></i></div>
+        <div class="waiting-room-count"><strong id="waiting-room-count">1</strong><span>PLAYERS CONNECTED</span><i>MINIMUM <b id="waiting-room-min">3</b></i></div>
         <p id="waiting-room-status" class="waiting-room-status" aria-live="polite">Waiting for room state…</p>
         <button id="waiting-room-start-btn" type="button" disabled>CONTINUE TO GAME</button>
         <button id="waiting-room-leave-btn" type="button">LEAVE ROOM</button>
       </div>
     </section>
   </main>
+
+  <dialog id="weapon-details-dialog" aria-labelledby="weapon-details-title">
+    <h2 id="weapon-details-title">CARBINE</h2>
+    <p id="weapon-summary"></p>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
+
+  <dialog id="credits-dialog" aria-labelledby="credits-title">
+    <div class="realm-title">
+      <h2 id="credits-title">Aim Ledger credits</h2>
+      <a data-wallet-realm-link href="https://onyx.testnets.gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/aimledger" target="_blank" rel="noopener noreferrer" aria-label="Open Aim Ledger realm">↗</a>
+    </div>
+    <div id="wallet-status" class="wallet-status" role="status">Connect Adena to view your credits.</div>
+    <div id="wallet-address" class="wallet-address">WALLET DISCONNECTED</div>
+    <div class="realm-stats">
+      <div><small>YOUR CREDITS</small><strong id="realm-credits">—</strong></div>
+      <div><small>POOL · GNOT</small><strong id="realm-pool">—</strong></div>
+      <div><small>PLAYERS / RUNS</small><strong><span id="realm-players">—</span><i> / </i><span id="realm-runs">—</span></strong></div>
+    </div>
+    <div class="claim-row"><input id="claim-credits" type="number" min="100" max="1000" step="100" placeholder="100-credit increments" aria-label="Number of Aim Ledger credits to claim" /><button id="realm-claim-btn" type="button" disabled>CLAIM</button></div>
+    <form method="dialog"><button class="wallet-top-btn" type="submit">Close</button></form>
+  </dialog>
+
+  <dialog id="multiplayer-entry" aria-labelledby="multiplayer-entry-title">
+    <h2 id="multiplayer-entry-title">Quick Play</h2>
+    <button id="multiplayer-demo-btn" type="button">Play free</button>
+    <button id="multiplayer-reward-btn" type="button">Onyx · 2 GNOT</button>
+    <form method="dialog"><button type="submit">Cancel</button></form>
+  </dialog>
+
+  <dialog id="rewards-dialog" aria-labelledby="rewards-title">
+    <h2 id="rewards-title">Onyx matches</h2>
+    <p>Paid entries fund match prizes and the community pool. Wallet actions may incur an Onyx network fee.</p>
+    <p id="rewards-status" role="status"></p>
+    <div class="rewards-actions">
+      <button id="rewards-public" type="button">Quick Play · 2 GNOT</button>
+      <button id="rewards-wallet" type="button">Connect Adena</button>
+    </div>
+    <div class="rewards-actions">
+      <label for="rewards-price">Host entry price (GNOT)
+        <input id="rewards-price" type="text" inputmode="decimal" value="0.002" autocomplete="off" />
+      </label>
+      <button id="rewards-host" type="button">Create paid room</button>
+    </div>
+    <label for="rewards-id">Match code</label>
+    <input id="rewards-id" maxlength="12" autocomplete="off">
+    <div class="rewards-actions">
+      <button id="rewards-load" type="button">Open match</button>
+      <button id="rewards-join" type="button" disabled>Join match</button>
+      <button id="rewards-start" type="button">Start round</button>
+      <button id="rewards-play" type="button">Enter arena</button>
+    </div>
+    <div id="rewards-results"></div>
+    <div class="rewards-actions">
+      <button id="rewards-vote" type="button">Sign to approve result</button>
+      <button id="rewards-dispute" type="button">Dispute result</button>
+      <button id="rewards-expire" type="button">Close expired match</button>
+      <button id="rewards-claim" type="button">Claim GNOT</button>
+    </div>
+    <form method="dialog"><button type="submit">Close</button></form>
+  </dialog>
 
   <div id="resume-overlay" class="hidden"><button id="resume-btn" class="resume-box" type="button">RESUME MATCH <small>Esc releases the cursor</small></button></div>
   <div id="respawn-overlay" class="hidden">
@@ -178,11 +260,12 @@
       <h2 id="match-end-title">TIME UP</h2>
       <p>The 60-second round has ended.</p>
       <div class="match-end-stat"><span>ELIMINATIONS</span><strong id="match-end-kills">0</strong></div>
+      <button id="match-end-rewards-btn" class="hidden" type="button">REVIEW ONYX RESULT</button>
       <button id="match-end-return-btn" type="button">RETURN TO LOBBY</button>
     </section>
   </div>
 
-  <script src="./wallet.js?v=2"></script>
-  <script type="module" src="./game.js?v=21"></script>
+  <script src="./wallet.js?v=6"></script>
+  <script type="module" src="./game.js?v=34"></script>
 </body>
 </html>

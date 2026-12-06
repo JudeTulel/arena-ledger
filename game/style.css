@@ -280,7 +280,6 @@ button { color: inherit; }
 
 /* Full-screen operator lobby: the Three.js staging scene sits behind this glass UI. */
 #start-screen {
-  --arena-accent: #d8ff44;
   overflow: hidden;
   color: #f2f5f5;
   background: linear-gradient(90deg, rgba(7, 10, 13, .88) 0%, rgba(8, 11, 14, .62) 30%, rgba(8, 11, 14, .12) 62%, rgba(6, 9, 12, .72) 100%);
@@ -334,7 +333,7 @@ button { color: inherit; }
 .callsign-field label, .menu-field > span { color: #8e9a98; font-size: 7px; font-weight: 800; letter-spacing: 1.5px; }
 #callsign { padding: 9px 10px; border-color: rgba(201,216,211,.2); background: rgba(6,9,10,.54); color: var(--arena-accent); font-size: 10px; }
 #callsign:focus { border-color: var(--arena-accent); }
-.stage-label { position: absolute; z-index: 1; left: 44%; bottom: 5.5%; display: flex; flex-direction: column; gap: 2px; text-shadow: 0 2px 14px #000; pointer-events: none; }
+.stage-label { display: flex; flex-direction: column; gap: 2px; text-shadow: 0 2px 14px #000; }
 .stage-label > span { color: #9da9a4; font-size: 7px; font-weight: 800; letter-spacing: 1.7px; }
 .stage-label > strong { color: #f2f4ed; font: 800 27px/.95 var(--display); letter-spacing: 1px; }
 .stage-label > i { color: var(--arena-accent); font-size: 7px; font-style: normal; font-weight: 700; letter-spacing: 1px; }
@@ -351,12 +350,7 @@ button { color: inherit; }
 .menu-field select option { background: #111719; color: #edf1eb; }
 .menu-field select option:disabled { color: #65706c; }
 .menu-field small { display: block; min-height: 12px; margin: 5px 0 0; color: #8a9692; font-size: 7px; line-height: 1.5; }
-.realm-card { margin-top: 15px; padding: 12px 11px 10px; border: 1px solid rgba(135, 213, 166, .22); background: linear-gradient(145deg, rgba(19, 36, 31, .65), rgba(8, 16, 16, .7)); }
 .realm-title { display: flex; align-items: center; justify-content: space-between; }
-.realm-title > div { display: flex; flex-direction: column; gap: 3px; }
-.realm-title > div > span { color: #8fa79b; font-size: 6px; font-weight: 800; letter-spacing: 1.4px; }
-.realm-title strong { color: #e6eee8; font: 800 14px var(--display); letter-spacing: 1.15px; }
-.realm-title strong i { color: #83dbab; font-style: normal; }
 .realm-title a { color: #8bdaaa; font-size: 17px; text-decoration: none; }
 .wallet-status { min-height: 23px; margin-top: 9px; color: #abbab2; font-size: 8px; line-height: 1.45; }
 .wallet-status.error { color: #ff9da2; }
@@ -367,15 +361,13 @@ button { color: inherit; }
 .realm-stats small { color: #7e9388; font-size: 5.7px; font-weight: 800; letter-spacing: .7px; white-space: nowrap; }
 .realm-stats strong { color: #e5f2e9; font: 800 17px/.95 var(--display); }
 .realm-stats i { color: #62756a; font: 500 9px var(--mono); font-style: normal; }
-.realm-actions { display: grid; grid-template-columns: 1fr; gap: 7px; margin-top: 9px; }
-#realm-join-btn, #realm-claim-btn { min-height: 31px; padding: 7px 9px; cursor: pointer; border: 1px solid rgba(123, 218, 159, .42); background: rgba(50, 112, 75, .25); color: #bbf0cd; font-size: 7px; font-weight: 900; letter-spacing: 1.1px; }
-#realm-join-btn:hover:not(:disabled), #realm-claim-btn:hover:not(:disabled) { background: rgba(57, 141, 91, .45); }
-#realm-join-btn:disabled, #realm-claim-btn:disabled { cursor: not-allowed; opacity: .4; }
+#realm-claim-btn { min-height: 31px; padding: 7px 9px; cursor: pointer; border: 1px solid rgba(123, 218, 159, .42); background: rgba(50, 112, 75, .25); color: #bbf0cd; font-size: 7px; font-weight: 900; letter-spacing: 1.1px; }
+#realm-claim-btn:hover:not(:disabled) { background: rgba(57, 141, 91, .45); }
+#realm-claim-btn:disabled { cursor: not-allowed; opacity: .4; }
 .claim-row { display: grid; grid-template-columns: 1fr 74px; gap: 6px; }
 .claim-row input { min-height: 31px; padding: 6px 8px; font-size: 8px; }
 .claim-row input::placeholder { color: #75877b; font-size: 7px; }
 .claim-row input::-webkit-inner-spin-button, .claim-row input::-webkit-outer-spin-button { margin: 0; appearance: none; }
-.realm-note { margin: 8px 0 0; color: #809087; font-size: 6.5px; line-height: 1.55; }
 .lobby-foot { position: relative; z-index: 2; gap: 12px; padding-top: 6px; color: #87928e; font-size: 6px; letter-spacing: .8px; }
 .lobby-foot span:nth-child(2) { color: #708079; }
 
@@ -389,7 +381,6 @@ button { color: inherit; }
   .menu-copy { width: 41vw; margin-left: 0; }
   .menu-copy h1 { font-size: clamp(62px, 9vw, 90px); }
   .loadout-panel { width: min(316px, 36vw); margin-right: 0; padding: 13px; }
-  .stage-label { left: 41%; bottom: 4%; }
   .lobby-foot { flex-wrap: wrap; }
 }
 @media (max-width: 650px) {
@@ -417,14 +408,12 @@ button { color: inherit; }
   #practice-btn { min-width: 108px; }
   .callsign-field { width: 150px; margin-top: 10px; }
   #callsign { padding: 7px 8px; }
-  .stage-label { top: 240px; left: auto; right: 4px; bottom: auto; align-items: flex-end; opacity: .78; }
   .stage-label > strong { font-size: 19px; }
   .stage-label > i { font-size: 6px; }
   .loadout-panel { width: 100%; max-height: none; overflow: visible; margin: 0; padding: 13px 12px 12px; background: rgba(8,12,14,.76); }
   .panel-head { margin-bottom: 10px; }
   .menu-field { margin-bottom: 9px; }
   .menu-field select { min-height: 34px; }
-  .realm-card { margin-top: 11px; }
   .lobby-foot { display: flex; justify-content: space-between; gap: 5px; padding-top: 8px; font-size: 5px; }
   .lobby-foot span:nth-child(2) { text-align: left; }
   .hud-top-left { top: 9px; left: 9px; width: min(260px,calc(100vw - 18px)); padding: 9px 10px; }
@@ -450,7 +439,6 @@ button { color: inherit; }
   .brand-lockup small { max-width: 125px; font-size: 5px; }
   .live-tag { display: none; }
   #wallet-connect-btn { min-width: 102px; }
-  .stage-label { top: 226px; }
 }
 @media (prefers-reduced-motion: reduce) {
   #join-btn, #practice-btn, #wallet-connect-btn { transition: none; }
@@ -514,7 +502,8 @@ button { color: inherit; }
 }
 #host-room-btn:disabled, #join-room-btn:disabled { cursor: wait; opacity: .58; }
 #find-match-btn:disabled { cursor: not-allowed; opacity: .55; }
-.room-code-field { grid-column: 1 / -1; }
+.room-code-field, .room-monetise { grid-column: 1 / -1; }
+.room-monetise { display: flex; align-items: center; gap: 6px; color: #b9c7cc; font-size: 12px; }
 .join-room-row { display: grid; grid-template-columns: minmax(0, 1fr) 128px; gap: 7px; }
 #room-code-input { min-height: 39px; text-transform: uppercase; }
 #room-code-input::placeholder { color: #66736f; font-size: 8px; }
@@ -632,17 +621,21 @@ button { color: inherit; }
 .brand-mark-large span { margin-left: 0; }
 .arena-menu {
   display: grid;
-  grid-template-columns: minmax(320px, 400px) minmax(110px, 1fr) minmax(280px, 340px);
+  flex: 1;
+  min-height: 0;
+  grid-template-areas: "controls stage loadout";
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr);
   gap: clamp(12px, 2vw, 34px);
-  padding-block: 22px;
+  padding-block: clamp(8px, 2vh, 22px);
 }
-.menu-copy { width: auto; margin: 0; padding: 0; }
+.menu-copy { grid-area: controls; width: auto; margin: 0; padding: 0; }
 .menu-copy h1 { margin: 0; font-size: clamp(62px, 5.6vw, 82px); line-height: .86; }
 .menu-copy > p { margin: 18px 0; font-size: 14px; }
 .menu-queue { width: 100%; border-radius: 0 8px 8px 0; background: rgba(9, 14, 16, .82); }
 .queue-meter span { background: var(--arena-accent); box-shadow: none; }
 .queue-copy b, .queue-copy span { font-size: 11px; }
 .queue-copy span { max-width: none; color: #aab9b6; }
+.queue-copy span:empty { display: none; }
 .callsign-field { width: 100%; margin: 14px 0 0; }
 .callsign-field label, .room-min-field > span, .room-code-field > label, .menu-field > span {
   color: #b1bebc;
@@ -662,13 +655,13 @@ button { color: inherit; }
   border-radius: 5px;
   font-size: 11px;
 }
-#find-match-btn, #host-room-btn {
+#practice-btn, #host-room-btn {
   background: rgba(9, 14, 16, .9);
   border-color: var(--line-strong);
   color: var(--text);
   box-shadow: none;
 }
-#practice-btn { background: var(--arena-accent); border-color: var(--arena-accent); color: #121811; }
+#find-match-btn { background: var(--arena-accent); border-color: var(--arena-accent); color: #121811; }
 #find-match-btn small, #practice-btn span {
   display: block;
   margin: 3px 0 0;
@@ -686,10 +679,23 @@ button { color: inherit; }
 }
 .room-actions legend { padding: 0 6px; color: var(--text); font-size: 11px; font-weight: 800; letter-spacing: 1px; }
 .join-room-row { grid-template-columns: minmax(0, 1fr) 114px; gap: 8px; }
+.lobby-stage {
+  grid-area: stage;
+  display: grid;
+  align-self: start;
+  justify-items: center;
+  min-width: 0;
+}
+.lobby-podium {
+  width: min(100%, 720px);
+  height: clamp(170px, 43dvh, 410px);
+}
+.lobby-map {
+  width: min(100%, 450px);
+  margin: 14px 0 0;
+}
+.lobby-map > span { justify-content: center; }
 .stage-label {
-  position: static;
-  align-self: end;
-  justify-self: center;
   align-items: center;
   padding: 10px 20px;
   border-radius: 6px;
@@ -697,7 +703,26 @@ button { color: inherit; }
   text-align: center;
 }
 .stage-label > i { font-size: 10px; }
+.operator-carousel {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: stretch;
+}
+.operator-arrow {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  min-width: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: #0b1115;
+  font: 23px/1 var(--mono);
+  cursor: pointer;
+}
+.operator-arrow:hover { border-color: var(--arena-accent); color: var(--arena-accent); }
 .loadout-panel {
+  grid-area: loadout;
   width: auto;
   min-width: 0;
   max-height: none;
@@ -708,13 +733,14 @@ button { color: inherit; }
   background: rgba(11, 17, 20, .91);
 }
 .panel-head { margin: 0 0 14px; font-size: 24px; }
-.menu-field small, .wallet-status, .realm-note { color: #aab9b3; font-size: 11px; }
+.menu-field small, .wallet-status { color: #aab9b3; font-size: 11px; }
 .menu-field > span em, .wallet-address, .realm-stats small { color: #aab9b3; font-size: 9px; }
-.realm-card { border-radius: 6px; }
+#realm-open-btn { width: 100%; min-height: 38px; border: 1px solid var(--line-strong); border-radius: 5px; background: #0b1115; cursor: pointer; }
+#realm-open-btn:hover { border-color: var(--arena-accent); }
 .claim-row { grid-template-columns: minmax(0, 1fr) 74px; }
 .claim-row input { min-width: 0; }
 .claim-row input, .claim-row input::placeholder { font-size: 10px; }
-#realm-join-btn, #realm-claim-btn, .room-session-panel p, .lobby-foot { font-size: 10px; }
+#realm-claim-btn, .room-session-panel p, .lobby-foot { font-size: 10px; }
 .lobby-foot { color: #b0bfba; }
 #start-screen :focus-visible, #resume-btn:focus-visible { outline: 2px solid var(--arena-accent, var(--lime)); outline-offset: 3px; }
 #resume-btn { pointer-events: auto; cursor: pointer; }
@@ -722,19 +748,558 @@ button { color: inherit; }
 .camera-label { margin-bottom: 5px; color: var(--lime); font-size: 9px; font-weight: 800; letter-spacing: 1px; }
 
 @media (max-width: 900px) {
-  .arena-menu { min-height: auto; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
-  .stage-label { display: none; }
+  .arena-menu {
+    grid-template-areas: "stage stage" "controls loadout";
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    align-items: start;
+  }
+  .lobby-podium { height: clamp(76px, 22dvh, 170px); }
+  .lobby-map { width: min(100%, 360px); margin-top: 6px; }
+  .lobby-map .map-carousel-slide { height: clamp(76px, 15dvh, 140px); min-height: 0; }
 }
 @media (max-width: 650px) {
   #start-screen { position: fixed; }
-  .arena-menu { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 20px 0; }
-  .menu-copy h1 { font-size: clamp(58px, 15vw, 85px); }
-  .menu-copy > p { max-width: none; }
-  .topbar { gap: 12px; }
-  #wallet-connect-btn { min-height: 40px; font-size: 9px; }
-  .lobby-foot { display: flex; flex-wrap: wrap; }
   .hud-top-left, .hud-bottom-left { width: calc(57% - 14px); }
   .hud-top-right, .hud-bottom-right { width: calc(43% - 14px); min-width: 0; }
   .hud-brand, .sub-stat { flex-wrap: wrap; }
   .match-clock { top: 135px; left: 50%; transform: translateX(-50%); }
+}
+
+.quick-picks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.quick-picks button {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  min-width: 0;
+  min-height: 42px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: #0b1115;
+  text-align: left;
+  cursor: pointer;
+}
+.quick-picks button strong { overflow-wrap: anywhere; font-size: 11px; }
+.quick-picks button small { margin: 0; min-height: 0; font-size: 9px; }
+.quick-picks button[aria-pressed="true"] {
+  color: var(--arena-accent);
+  border-color: var(--arena-accent);
+  background: color-mix(in srgb, var(--arena-accent) 12%, #0b1115);
+}
+.quick-picks button:hover:not(:disabled) { border-color: var(--arena-accent); }
+.quick-picks button:disabled { opacity: .65; cursor: not-allowed; }
+
+.weapon-preview {
+  height: clamp(130px, 22dvh, 220px);
+  overflow: hidden;
+  border: 1px solid #d6dfe8;
+  border-radius: 6px;
+  background: #fff;
+}
+.weapon-preview canvas { display: block; width: 100%; height: 100%; }
+.weapon-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin: 6px 0;
+}
+.weapon-stat {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  color: #aab9b3;
+  font-size: 10px;
+}
+.weapon-stat strong { color: var(--text); white-space: nowrap; }
+.weapon-stat-icon { flex: 0 0 15px; color: var(--arena-accent); }
+.damage-icon { font-size: 17px; line-height: 1; }
+.accuracy-icon { position: relative; height: 15px; border: 1px solid; border-radius: 50%; }
+.accuracy-icon::before, .accuracy-icon::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  content: '';
+  background: currentColor;
+  transform: translate(-50%, -50%);
+}
+.accuracy-icon::before { width: 17px; height: 1px; }
+.accuracy-icon::after { width: 1px; height: 17px; }
+
+.map-carousel-stage {
+  position: relative;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: #0b1115;
+}
+.map-carousel-slide {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 160px;
+  margin: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  touch-action: pan-y;
+}
+.map-carousel-slide img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.map-carousel-slide figcaption {
+  position: absolute;
+  inset: auto 0 0;
+  display: grid;
+  gap: 3px;
+  padding: 18px 12px 10px;
+  background: linear-gradient(transparent, rgba(8, 13, 16, .95) 32%, #080d10);
+}
+.map-carousel-slide strong { color: var(--text); font: 800 17px/1.1 var(--display); }
+.map-carousel-slide small { min-height: 0; margin: 0; }
+#map-tag { color: var(--arena-accent); font-size: 9px; font-weight: 800; letter-spacing: .06em; }
+.map-carousel-arrow {
+  position: absolute;
+  top: 34%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(220, 232, 230, .42);
+  border-radius: 6px;
+  background: rgba(8, 13, 16, .88);
+  color: var(--text);
+  font: 24px/1 var(--mono);
+  cursor: pointer;
+}
+#map-previous { left: 8px; }
+#map-next { right: 8px; }
+.map-carousel-arrow:hover { border-color: var(--arena-accent); color: var(--arena-accent); }
+
+.wallet-status { overflow-wrap: anywhere; }
+
+#multiplayer-entry, #credits-dialog {
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100dvh - 24px);
+  padding: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #11191e;
+  color: var(--text);
+}
+#multiplayer-entry::backdrop, #credits-dialog::backdrop { background: rgba(4, 8, 10, .8); }
+#multiplayer-entry h2 { margin: 0 0 12px; }
+#credits-dialog h2 { margin: 0; }
+#credits-dialog .claim-row, #credits-dialog form { margin-top: 12px; }
+#multiplayer-entry button {
+  min-height: 42px;
+  margin: 4px 4px 4px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: #0b1115;
+  cursor: pointer;
+}
+#multiplayer-entry button:focus-visible { outline: 2px solid var(--lime); }
+#multiplayer-demo-btn { background: var(--lime); color: #11191e; }
+
+#rewards-dialog {
+  width: min(670px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: #11191e;
+  color: var(--text);
+}
+#rewards-dialog::backdrop { background: rgba(4, 8, 10, .8); }
+#rewards-dialog h2 { margin-top: 0; }
+#rewards-dialog p { line-height: 1.5; overflow-wrap: anywhere; }
+.rewards-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+#rewards-dialog button, #rewards-dialog input, #rewards-open-btn {
+  min-height: 40px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  padding: 8px 12px;
+  background: #0b1115;
+  color: var(--text);
+}
+#rewards-dialog button:disabled { opacity: .5; }
+#rewards-price { width: 110px; }
+#rewards-dialog table { width: 100%; border-collapse: collapse; }
+#rewards-dialog :is(th, td) {
+  border-bottom: 1px solid var(--line);
+  padding: 6px;
+  text-align: left;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px), (max-height: 740px) {
+  .lobby-shell { padding-block: 8px; }
+  .lobby-shell .topbar { height: auto; min-height: 44px; padding-bottom: 6px; }
+  .menu-copy h1, .menu-copy > p { display: none; }
+  .menu-copy, .loadout-panel { min-width: 0; }
+  .loadout-panel { padding: 8px; }
+  .panel-head { margin-bottom: 6px; font-size: 20px; }
+  .menu-field { margin-bottom: 6px; }
+  .lobby-map { margin-bottom: 0; }
+  .menu-queue { min-height: 38px; padding: 5px 6px; gap: 5px; }
+  .queue-count strong { font-size: 25px; }
+  .queue-copy b, .queue-copy span { font-size: 9px; }
+  .callsign-field, .match-actions, .room-actions, .room-session-panel { margin-top: 6px; }
+  .room-actions { padding: 4px; gap: 4px; }
+  #callsign, .room-min-field input, #room-code-input { min-height: 34px; padding: 4px; }
+  #find-match-btn, #practice-btn, #host-room-btn, #join-room-btn { min-height: 36px; padding: 4px; }
+  #find-match-btn small, #practice-btn span { display: none; }
+  .quick-picks { gap: 4px; }
+  .quick-picks button { min-height: 33px; gap: 2px; padding: 3px 4px; }
+  .quick-picks button strong { font-size: 10px; }
+  .quick-picks button small { font-size: 8px; }
+  .stage-label { padding: 5px 10px; }
+  .stage-label > strong { font-size: 19px; }
+  .weapon-preview { height: clamp(65px, 16dvh, 142px); }
+  .lobby-foot { gap: 5px; font-size: 8px; }
+}
+
+@media (min-width: 901px) and (min-height: 521px) and (max-height: 740px) {
+  .weapon-preview { height: clamp(105px, 20dvh, 150px); }
+}
+
+@media (max-width: 650px) {
+  .lobby-shell { padding-inline: 8px; }
+  .lobby-shell .topbar, .topbar-right { gap: 5px; }
+  .brand-lockup small { display: none; }
+  .brand-lockup strong { font-size: 12px; letter-spacing: .5px; }
+  .brand-mark-large { width: 27px; height: 27px; }
+  .topbar-right .wallet-top-btn { min-width: 0; min-height: 36px; padding: 4px 6px; font-size: 8px; letter-spacing: .25px; }
+  .arena-menu { gap: 8px; }
+  .menu-copy { padding: 0; }
+  .room-actions, .join-room-row { grid-template-columns: minmax(0, 1fr) 60px; gap: 4px; }
+  .room-code-field > label, .room-min-field > span, .room-monetise { font-size: 9px; letter-spacing: 0; }
+  #callsign, .room-min-field input, #room-code-input, #room-code-input::placeholder { font-size: 10px; }
+  #find-match-btn, #practice-btn, #host-room-btn, #join-room-btn { font-size: 9px; letter-spacing: 0; }
+  .weapon-preview { height: clamp(48px, 10dvh, 85px); }
+  .weapon-stat { gap: 3px; padding: 3px; font-size: 9px; }
+  .weapon-stat-icon { flex-basis: 12px; }
+  .damage-icon { font-size: 14px; }
+  .accuracy-icon { height: 12px; }
+  .accuracy-icon::before { width: 14px; }
+  .accuracy-icon::after { height: 14px; }
+  #realm-open-btn { min-height: 36px; padding: 4px; font-size: 9px; }
+  .lobby-map figcaption { padding: 12px 54px 6px; text-align: center; }
+  .lobby-map .map-carousel-arrow { top: 50%; }
+  .lobby-map #map-summary { display: none; }
+}
+
+@media (min-width: 651px) and (max-width: 900px) {
+  .weapon-preview { height: clamp(62px, 13dvh, 116px); }
+}
+
+@media (max-width: 650px) and (max-height: 700px) {
+  .lobby-podium { height: clamp(64px, 14dvh, 94px); }
+  .lobby-map .map-carousel-slide { height: clamp(62px, 12dvh, 80px); }
+  .stage-label { flex-direction: row; gap: 6px; padding: 4px 7px; }
+  .stage-label > i { font-size: 8px; }
+  .operator-arrow { min-width: 34px; font-size: 20px; }
+  .weapon-preview { height: clamp(44px, 8dvh, 64px); }
+  .weapon-stats { margin: 4px 0; gap: 3px; }
+  .arena-menu { gap: 6px; padding-block: 4px; }
+  .queue-count { min-width: 0; white-space: nowrap; }
+  .queue-count span { margin-left: 1px; font-size: 13px; }
+  .queue-copy { gap: 2px; }
+  .queue-copy b { letter-spacing: .3px; }
+  .queue-copy span { line-height: 1.2; }
+  .callsign-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 5px; }
+  .callsign-field label { margin: 0; font-size: 8px; letter-spacing: 0; }
+  .loadout-panel { padding: 5px; }
+  .menu-field > span, .room-actions legend { font-size: 9px; letter-spacing: .5px; }
+  .quick-picks button { min-height: 30px; }
+  .quick-picks button strong { font-size: 9px; letter-spacing: 0; }
+  #callsign, .room-min-field input, #room-code-input,
+  #find-match-btn, #practice-btn, #host-room-btn, #join-room-btn { min-height: 32px; }
+  .match-actions { gap: 4px; }
+}
+
+@media (max-height: 520px) {
+  .lobby-map #map-summary { display: none; }
+  .waiting-room-card { padding: 12px; }
+  .waiting-room-intro { display: none; }
+  .waiting-room-count { margin: 6px 0; }
+  .waiting-room-count > strong { font-size: 36px; }
+  .waiting-room-card h1 { font-size: 38px; }
+  .waiting-room-screen { padding: 8px; }
+}
+
+@media (max-height: 520px) and (min-width: 541px) {
+  .arena-menu {
+    grid-template-areas: "controls stage loadout";
+    grid-template-columns: minmax(0, 1fr) minmax(0, .9fr) minmax(0, 1fr);
+    grid-template-rows: 1fr;
+    gap: 8px;
+    padding-block: 4px;
+  }
+  .lobby-podium { height: clamp(64px, 25dvh, 112px); }
+  .lobby-map .map-carousel-slide { height: clamp(68px, 25dvh, 128px); min-height: 0; }
+  .weapon-preview { height: clamp(42px, 14dvh, 75px); }
+  .weapon-stat { padding-block: 3px; }
+  .loadout-panel { padding: 6px; }
+  .quick-picks { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .quick-picks button { min-height: 32px; }
+  .callsign-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; }
+  .callsign-field label { margin: 0; }
+  .room-actions, .join-room-row { grid-template-columns: minmax(0, 1fr) 80px; }
+  #callsign, .room-min-field input, #room-code-input,
+  #find-match-btn, #practice-btn, #host-room-btn, #join-room-btn { min-height: 32px; }
+}
+
+@media (max-height: 360px) and (min-width: 541px) {
+  .lobby-shell { padding-block: 5px; }
+  .lobby-map figcaption { padding-inline: 42px; }
+  .lobby-map .map-carousel-arrow { width: 32px; height: 36px; }
+  .menu-queue { min-height: 32px; }
+  .room-actions { gap: 3px; }
+  .room-min-field > span, .room-code-field > label { margin-bottom: 2px; }
+  .loadout-panel .panel-head { margin-bottom: 3px; font-size: 17px; }
+  .weapon-preview { height: clamp(38px, 12dvh, 52px); }
+  .weapon-stats { margin-block: 2px; }
+  .callsign-field, .match-actions, .room-actions, .room-session-panel { margin-top: 4px; }
+}
+
+@media (max-width: 350px) and (max-height: 700px) {
+  .loadout-panel .panel-head { margin-bottom: 3px; font-size: 17px; }
+  .loadout-panel .menu-field { margin-bottom: 4px; }
+  .weapon-stats { margin-block: 2px; }
+  .weapon-stat { justify-content: center; padding-block: 2px; }
+  .weapon-stat-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+
+/* Arena imagery sits behind the transparent Three.js operator stage. */
+#lobby-background {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(12, 15, 17, .68), rgba(10, 14, 16, .26) 50%, rgba(8, 12, 11, .67)),
+    var(--arena-image, none) center / cover no-repeat, #232a26;
+}
+#game-root canvas { position: relative; }
+.operator-cards {
+  position: absolute;
+  left: var(--operator-x);
+  top: var(--operator-y);
+  width: var(--operator-width);
+  height: var(--operator-height);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.4%;
+  transform: translate(-50%, -50%);
+}
+.operator-cards i {
+  display: block;
+  border: 1px solid rgba(222, 232, 224, .22);
+  border-radius: 10px;
+  background: linear-gradient(145deg, rgba(17, 23, 24, .91), rgba(12, 16, 17, .82));
+}
+.operator-cards i:nth-child(2) {
+  transform: scaleY(1.06);
+  border: 2px solid #e2ff58;
+  background: radial-gradient(ellipse at bottom, rgba(104, 121, 47, .81), rgba(20, 28, 24, .92) 72%);
+  box-shadow: 0 0 20px rgba(226, 255, 88, .23);
+}
+
+#start-screen {
+  --arena-accent: #e2ff58;
+  --lobby-gutter: clamp(12px, 3.4vw, 96px);
+  background: transparent;
+}
+#start-screen::before { content: none; }
+.lobby-shell { max-width: none; padding: 0; }
+.lobby-shell .topbar {
+  flex: none;
+  height: clamp(52px, 8dvh, 98px);
+  padding: 0 var(--lobby-gutter);
+  background: rgba(18, 22, 23, .88);
+  border-color: var(--line-strong);
+}
+#wallet-connect-btn, #find-match-btn {
+  background: var(--arena-accent);
+  color: #171c0e;
+  border-color: var(--arena-accent);
+  box-shadow: 0 5px 22px rgba(226, 255, 88, .2);
+}
+.lobby-shell .brand-mark-large span { color: #4a551e; }
+.arena-menu {
+  align-items: start;
+  padding-inline: var(--lobby-gutter);
+}
+.menu-copy h1 { font-style: italic; letter-spacing: .035em; text-shadow: 0 3px 18px rgba(0, 0, 0, .44); }
+.menu-copy > p { color: #f1f3ef; }
+.match-actions > div { display: grid; min-width: 0; gap: 6px; text-align: center; }
+.match-actions button { width: 100%; }
+.match-actions > div > small { color: #e7eae4; font-size: 11px; }
+.room-actions, .loadout-panel {
+  background: rgba(16, 21, 22, .92);
+  border-color: var(--line-strong);
+}
+.room-actions legend { font: 800 17px var(--display); }
+.room-sections {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--line-strong);
+  margin-bottom: 4px;
+}
+.room-sections button {
+  min-height: 29px;
+  padding: 4px;
+  border: 1px solid transparent;
+  border-radius: 5px 5px 0 0;
+  background: transparent;
+  color: #b9c0bd;
+  font-weight: 800;
+  font-size: 10px;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.room-sections button[aria-pressed="true"] { color: var(--arena-accent); border-color: var(--arena-accent); border-bottom-color: transparent; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+#host-room-btn, #join-room-btn { border-color: color-mix(in srgb, var(--arena-accent) 50%, transparent); color: var(--text); }
+.lobby-map { width: min(88%, 390px); }
+.lobby-map > span { justify-content: start; font-size: 12px; }
+.map-carousel-stage { box-shadow: 0 12px 30px rgba(0, 0, 0, .28); }
+.lobby-map .map-carousel-slide { height: clamp(96px, 20.5dvh, 235px); min-height: 0; }
+.map-carousel-slide figcaption { background: linear-gradient(transparent, rgba(13, 18, 19, .97) 55%); }
+#map-summary { display: none; }
+.map-carousel-arrow { top: 42%; }
+.loadout-panel { border-top-color: var(--arena-accent); }
+.loadout-panel .panel-head { padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+#weapon-label { justify-content: start; margin-top: 4px; }
+#weapon-label strong { color: var(--text); }
+#weapon-label em { margin-left: 0; }
+.weapon-stat { background: rgba(11, 15, 16, .52); }
+#weapon-details-btn, #realm-open-btn {
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 5px;
+  background: #111718;
+  color: var(--text);
+  cursor: pointer;
+}
+#weapon-details-btn { width: 100%; text-transform: uppercase; font-size: 10px; font-weight: 800; }
+#weapon-details-btn:hover, #realm-open-btn:hover { border-color: var(--arena-accent); }
+
+.lobby-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  flex: none;
+  padding: 4px var(--lobby-gutter);
+  background: rgba(18, 22, 23, .9);
+  border-top: 1px solid var(--line-strong);
+}
+.lobby-foot .menu-queue {
+  width: auto;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.lobby-foot .queue-copy { flex-direction: row; align-items: center; }
+.lobby-foot .queue-copy span:not(:empty)::before { content: '•'; margin-right: 5px; }
+.lobby-foot .menu-queue:not(.queue-active) .queue-count, .lobby-foot .queue-meter { display: none; }
+.lobby-foot .lobby-controls { margin-left: auto; color: #dce1dd; }
+#realm-open-btn { width: auto; min-height: 26px; flex: none; font-size: 9px; }
+#weapon-details-dialog {
+  width: min(440px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: #14191a;
+  color: var(--text);
+}
+#weapon-details-dialog::backdrop { background: rgba(4, 8, 10, .75); }
+#weapon-details-dialog h2 { margin: 0; font: 800 27px var(--display); }
+#weapon-details-dialog button { padding: 7px 12px; border: 1px solid var(--line-strong); background: #0b1115; cursor: pointer; }
+
+@media (min-width: 901px) {
+  .arena-menu {
+    grid-template-columns: minmax(0, .91fr) minmax(0, 1.32fr) minmax(0, .8fr);
+    gap: clamp(20px, 3.7vw, 105px);
+    padding-block: clamp(12px, 3.7dvh, 60px) clamp(8px, 2.1dvh, 34px);
+  }
+  .lobby-podium { height: clamp(185px, 39dvh, 500px); }
+  .menu-copy h1 { display: block; font-size: clamp(40px, 4.1vw, 105px); }
+  .menu-copy > p { display: block; margin: 10px 0 22px; max-width: none; }
+  .match-actions { grid-template-columns: 1.36fr 1fr; }
+  .room-actions { padding: clamp(6px, .9vw, 22px); }
+  .loadout-panel { padding: clamp(9px, 1vw, 24px); }
+}
+
+@media (max-width: 900px), (max-height: 740px) {
+  .match-actions > div > small { display: none; }
+}
+
+@media (min-width: 901px) and (min-height: 641px) {
+  .match-actions > div > small { display: block; }
+}
+
+@media (max-width: 900px) {
+  .arena-menu { padding-block: 7px; }
+  .lobby-podium { height: clamp(90px, 26dvh, 210px); }
+  .lobby-map { width: min(78%, 340px); }
+  .lobby-map .map-carousel-slide { height: clamp(66px, 11dvh, 105px); }
+}
+
+@media (max-width: 650px) {
+  #start-screen { --lobby-gutter: 8px; }
+  .lobby-shell .topbar { height: 44px; padding-block: 0; }
+  .lobby-foot { padding-block: 2px; }
+  .lobby-foot .lobby-controls { display: none; }
+  .lobby-foot .queue-copy { flex-wrap: wrap; gap: 1px 4px; }
+  .lobby-foot .queue-copy span:not(:empty)::before { content: none; }
+  .operator-cards i { border-radius: 6px; }
+  .lobby-podium { height: clamp(89px, 24dvh, 190px); }
+}
+
+@media (max-width: 650px) and (max-height: 700px), (max-height: 520px) {
+  .room-sections { display: none; }
+  .weapon-preview { height: clamp(37px, 8dvh, 65px); }
+  .loadout-panel .panel-head { padding-bottom: 3px; }
+  #weapon-details-btn { min-height: 28px; }
+  .lobby-map figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; padding: 5px 7px 3px; text-align: left; }
+  .lobby-map figcaption strong { font-size: 13px; }
+  .lobby-map .map-carousel-arrow { top: 35%; width: 31px; height: 30px; }
+}
+
+@media (max-width: 650px) and (max-height: 700px) {
+  .arena-menu { padding-block: 4px; }
+  .lobby-podium { height: clamp(78px, 16dvh, 105px); }
+  .lobby-map { width: min(73%, 275px); }
+  .lobby-map .map-carousel-slide { height: clamp(49px, 9.2dvh, 65px); }
+}
+
+@media (max-height: 520px) and (min-width: 541px) {
+  .arena-menu { padding-block: 4px; }
+  .menu-copy h1, .menu-copy > p { display: none; }
+  .lobby-podium { height: clamp(72px, 32dvh, 135px); }
+  .lobby-map { width: min(88%, 300px); }
+  .lobby-map .map-carousel-slide { height: clamp(49px, 16dvh, 82px); }
+  .lobby-foot .lobby-controls { display: none; }
+}
+
+@media (max-height: 360px) and (min-width: 541px) {
+  .arena-menu { padding-block: 2px; }
+  .lobby-map #map-tag { display: none; }
 }

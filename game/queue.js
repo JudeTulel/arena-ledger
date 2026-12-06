@@ -1,8 +1,8 @@
-export const DEFAULT_MIN_PLAYERS = 5;
-export const MIN_ROOM_PLAYERS = 2;
+export const DEFAULT_MIN_PLAYERS = 3;
+export const MIN_ROOM_PLAYERS = 3;
 export const MAX_ROOM_PLAYERS = 100;
 export const ROOM_CODE_LENGTH = 5;
-export const QUEUE_PROTOCOL = 2;
+export const QUEUE_PROTOCOL = 3;
 
 export function normalizeRoomCode(value) {
   const code = String(value || '').trim().toUpperCase();

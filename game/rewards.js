@@ -1,0 +1,280 @@
+// Set this to the path of the deployed and funded Onyx arena_rewards realm.
+// An empty value keeps the existing demo paths available.
+const REWARDS_REALM = document.querySelector('meta[name="arena:rewards-realm"]').content.trim();
+const LEGACY_ENTRY = 2000;
+const PUBLIC_ENTRY = 2_000_000;
+const MAX_ENTRY = 1_000_000_000_000;
+const $ = (id) => document.getElementById(id);
+const validCode = (code) => /^[a-z0-9]{12}$/.test(code);
+const now = () => Math.floor(Date.now() / 1000);
+const formatGnot = (ugnot) => (ugnot / 1e6).toFixed(6);
+
+function entryPrice(value) {
+  const decimal = /^(\d{1,7})(?:\.(\d{1,6}))?$|^\.(\d{1,6})$/.exec(value.trim());
+  const amount = decimal
+    ? Number(decimal[1] || 0) * 1e6 + Number((decimal[2] || decimal[3] || '').padEnd(6, '0'))
+    : 0;
+  if (amount < 1 || amount > MAX_ENTRY) {
+    throw new Error('Enter a price from 0.000001 to 1,000,000 GNOT with up to six decimal places.');
+  }
+  return amount;
+}
+
+export function createRewards({ connectWallet, selectedMap, selectedMinimum, play }) {
+  const dialog = $('rewards-dialog');
+  const input = $('rewards-id');
+  const reports = new Map();
+  let match = null;
+  let ballot = null;
+  let pendingOpen = '';
+  let busy = false;
+  let refreshTimer = null;
+
+  function status(message) {
+    $('rewards-status').textContent = message;
+  }
+
+  function code() {
+    const value = input.value.trim().toLowerCase();
+    if (!validCode(value)) throw new Error('Enter a 12-character Onyx match code.');
+    return value;
+  }
+
+  async function read(view) {
+    if (!REWARDS_REALM) throw new Error('An Onyx rewards realm has to be deployed and configured first.');
+    return window.ArenaWallet.readRewardView(REWARDS_REALM, view);
+  }
+
+  async function address() {
+    const wallet = window.ArenaWallet;
+    const account = wallet.getAddress();
+    if (!account || !(await wallet.verifyConnectedAddress(account))) {
+      throw new Error('Connect the wallet you want to use on Onyx Testnet.');
+    }
+    return account;
+  }
+
+  async function transaction(name, args = [], payment = '') {
+    if (!REWARDS_REALM) throw new Error('An Onyx rewards realm has to be deployed and configured first.');
+    await address();
+    const result = await window.ArenaWallet.callRealm(name, args, payment, REWARDS_REALM);
+    if (!result.ok) throw new Error(result.error);
+    status(result.message);
+    return result.confirmed;
+  }
+
+  async function load(id) {
+    const fields = (await read(id)).split('|');
+    if (fields.length !== 12 && fields.length !== 13) throw new Error('Onyx match not found.');
+    const [host, map, minimum, joinUntil, starts, voteUntil, boost, closed, roster, result, proposal, publicRoom, price = String(LEGACY_ENTRY)] = fields;
+    const entry = Number(price);
+    if (!Number.isSafeInteger(entry) || entry < 1 || entry > MAX_ENTRY) throw new Error('Invalid Onyx entry price.');
+    match = { id, host, map, minimum: Number(minimum), joinUntil: Number(joinUntil), starts: Number(starts),
+      voteUntil: Number(voteUntil), boost: Number(boost), closed: closed === '1', roster: roster.split(','), result, proposal, publicRoom: publicRoom === 'true', entry };
+    if (pendingOpen === id) pendingOpen = '';
+    return match;
+  }
+
+  function localTable() {
+    const scores = reports.get(match.id);
+    if (!scores || !match.roster.every((account) => scores.has(account))) return '';
+    return match.roster.map((account) => scores.get(account)).join(',');
+  }
+
+  function scoreTable() {
+    return match.result || match.proposal || localTable();
+  }
+
+  function renderTable(table) {
+    const output = $('rewards-results');
+    output.replaceChildren();
+    if (!table) return;
+    const scores = table.split(',').map((row) => row.split(':').map(Number));
+    const order = match.roster.map((account, index) => ({account, index, kills: scores[index][0], deaths: scores[index][1]}))
+      .sort((a, b) => b.kills - a.kills || a.index - b.index);
+    const communityShare = Math.floor(match.entry * 40 / 100);
+    const pool = match.roster.length * (match.entry - communityShare) + match.boost;
+    const second = Math.floor(pool * 30 / 100);
+    const third = Math.floor(pool * 10 / 100);
+    const payouts = [pool - second - third, second, third];
+    const element = document.createElement('table');
+    element.innerHTML = '<thead><tr><th>Rank</th><th>Wallet</th><th>Kills</th><th>Deaths</th><th>Payout (GNOT)</th></tr></thead>';
+    const body = element.createTBody();
+    order.forEach(({ account, kills, deaths }, rank) => {
+      const row = body.insertRow();
+      [rank + 1, account, kills, deaths, formatGnot(payouts[rank] || 0)]
+        .forEach((value) => { row.insertCell().textContent = value; });
+    });
+    output.appendChild(element);
+  }
+
+  function render() {
+    const selected = input.value.trim().toLowerCase();
+    const awaitingOpen = pendingOpen && selected === pendingOpen;
+    $('rewards-host').disabled = $('rewards-public').disabled = !REWARDS_REALM || !!awaitingOpen;
+    if (!match || selected !== match.id) {
+      for (const id of ['rewards-join', 'rewards-start', 'rewards-play', 'rewards-vote', 'rewards-dispute', 'rewards-expire']) $(id).disabled = true;
+      $('rewards-join').textContent = 'Join match';
+      $('rewards-results').replaceChildren();
+      return;
+    }
+    const account = window.ArenaWallet.getAddress();
+    const seated = match.roster.includes(account);
+    const time = now();
+    const table = scoreTable();
+    const ended = match.starts && time >= match.starts + 60;
+    const deadline = match.starts ? match.voteUntil : match.joinUntil;
+    $('rewards-join').textContent = `Join · ${formatGnot(match.entry)} GNOT`;
+    $('rewards-join').disabled = seated || match.closed || !!match.starts || time >= deadline;
+    $('rewards-start').disabled = (!match.publicRoom ? account !== match.host : !seated) || match.closed || !!match.starts ||
+      time >= deadline || match.roster.length < match.minimum;
+    $('rewards-play').disabled = !seated || match.closed || !match.starts || ended;
+    const voted = ballot?.id === match.id && ballot.account === account && !!ballot.value;
+    const canVote = seated && ended && !match.closed && time < deadline && !voted;
+    $('rewards-vote').disabled = !canVote || !table;
+    $('rewards-dispute').disabled = !canVote;
+    $('rewards-expire').disabled = match.closed || time < deadline;
+    renderTable(table);
+  }
+
+  async function refresh() {
+    const id = code();
+    await load(id);
+    if (input.value.trim().toLowerCase() !== id) return;
+    const account = window.ArenaWallet.getAddress();
+    if (account && match.roster.includes(account) && match.starts && !match.closed && now() >= match.starts + 60) {
+      ballot = { id: match.id, account, value: await read(`ballot/${match.id}/${account}`) };
+    }
+    render();
+    const needed = Math.floor(match.roster.length / 2) + 1;
+    const table = scoreTable();
+    if (match.closed) {
+      status(match.result ? 'Result settled. Winners can claim GNOT.' : 'Match expired. Entrants can claim refunds.');
+    } else if (!match.starts) {
+      status(`${match.roster.length} seated · minimum ${match.minimum}. Share match code ${match.id}.`);
+    } else if (now() < match.starts + 60) {
+      status('Roster locked. Enter the arena to play.');
+    } else if (now() >= match.voteUntil) {
+      status('Approval window expired. Close this match to release refunds.');
+    } else if (table) {
+      const count = await read(`votes/${match.id}/${table}`);
+      const vote = ballot?.id === id && ballot.account === account ? ballot.value : '';
+      const own = vote === 'disputed' ? ' You disputed the result.'
+        : vote ? ' Your vote is recorded.' : ' Approve in Adena if the table agrees with your match record.';
+      status(`${count} of ${needed} approvals · ${formatGnot(match.boost)} GNOT boost.${own}`);
+    } else {
+      status(`Waiting for the result table. ${needed} wallet approvals are required.`);
+    }
+  }
+
+  function bind(id, action) {
+    $(id).addEventListener('click', async () => {
+      if (busy) return;
+      busy = true;
+      $(id).disabled = true;
+      try { await action(); }
+      catch (error) { status(error.message || String(error)); }
+      finally { busy = false; $(id).disabled = false; render(); }
+    });
+  }
+
+  async function openMatch(publicRoom) {
+    const existing = publicRoom ? await read('public') : '';
+    if (existing) {
+      const lobby = await load(existing);
+      input.value = existing;
+      if (lobby.entry === PUBLIC_ENTRY && !lobby.roster.includes(await address())) {
+        if (!(await transaction('JoinMatch', [existing], `${lobby.entry}ugnot`))) return;
+      }
+      await refresh();
+      return;
+    }
+    const entry = publicRoom ? PUBLIC_ENTRY : entryPrice($('rewards-price').value);
+    const minimum = publicRoom ? 3 : selectedMinimum();
+    if (!Number.isInteger(minimum) || minimum < 3 || minimum > 10) {
+      throw new Error('Set the private room minimum to a whole number from 3 to 10.');
+    }
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (value) => value.toString(16).padStart(2, '0')).join('');
+    const args = [id, selectedMap(), String(minimum), publicRoom ? 'true' : String(entry)];
+    const confirmed = await transaction(publicRoom ? 'Open' : 'OpenPaid', args, `${entry}ugnot`);
+    input.value = id;
+    if (confirmed) await refresh();
+    else pendingOpen = id;
+  }
+
+  function record(id, account, kills, deaths) {
+    if (!validCode(id) || ![kills, deaths].every((stat) => Number.isInteger(stat) && stat >= 0 && stat <= 999)) return;
+    if (!reports.has(id)) reports.set(id, new Map());
+    reports.get(id).set(account, `${kills}:${deaths}`);
+    if (dialog.open && match?.id === id && !busy) render();
+  }
+
+  function open(id = '') {
+    if (id) input.value = id;
+    if (!dialog.open) dialog.showModal();
+    render();
+    if (!REWARDS_REALM) status('Onyx reward play is awaiting realm deployment.');
+    else if (input.value) refresh().catch((error) => status(error.message));
+    if (REWARDS_REALM && !refreshTimer) refreshTimer = setInterval(async () => {
+      const id = input.value.trim().toLowerCase();
+      if (busy || (match?.id !== id && pendingOpen !== id) || !validCode(id)) return;
+      busy = true;
+      try { await refresh(); }
+      catch (error) {
+        if (pendingOpen !== id || error.message !== 'Onyx match not found.') status(error.message);
+      }
+      finally { busy = false; }
+    }, 4000);
+  }
+
+  dialog.addEventListener('close', () => {
+    clearInterval(refreshTimer);
+    refreshTimer = null;
+  });
+  input.addEventListener('input', render);
+  bind('rewards-open-btn', () => open());
+  bind('rewards-wallet', async () => {
+    await connectWallet();
+    const account = await address();
+    const claimable = REWARDS_REALM ? Number(await read('claim/' + account)) : 0;
+    status(`Connected · ${account} · Claimable ${(claimable / 1e6).toFixed(6)} GNOT`);
+  });
+  bind('rewards-public', () => openMatch(true));
+  bind('rewards-host', () => openMatch(false));
+  bind('rewards-load', refresh);
+  bind('rewards-join', async () => {
+    const id = code();
+    if (match?.id !== id) throw new Error('Open this match to see its entry price.');
+    if (await transaction('JoinMatch', [id], `${match.entry}ugnot`)) await refresh();
+  });
+  bind('rewards-start', async () => { if (await transaction('Start', [code()])) await refresh(); });
+  bind('rewards-play', async () => {
+    await load(code());
+    const account = await address();
+    if (!match.roster.includes(account) || match.closed || !match.starts || now() >= match.starts + 60) {
+      throw new Error('This wallet does not have a seat in an active round.');
+    }
+    dialog.close();
+    await play({...match, account});
+  });
+  bind('rewards-vote', async () => {
+    const id = code();
+    if (match?.id !== id) throw new Error('Open this match before approving.');
+    const approved = scoreTable();
+    if (!approved) throw new Error('There is no complete result table to approve.');
+    const observed = localTable();
+    if (observed && observed !== approved) {
+      throw new Error('This proposal differs from the table observed in your room. Do not approve it.');
+    }
+    if (await transaction('Vote', [id, approved])) await refresh();
+  });
+  bind('rewards-dispute', async () => { if (await transaction('Dispute', [code()])) await refresh(); });
+  bind('rewards-expire', async () => { if (await transaction('Expire', [code()])) await refresh(); });
+  bind('rewards-claim', async () => {
+    const account = await address();
+    if (Number(await read('claim/' + account)) <= 0) throw new Error('This wallet has no prize or refund available.');
+    await transaction('ClaimRewards');
+  });
+
+  return { open, record };
+}

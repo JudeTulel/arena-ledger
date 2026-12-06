@@ -4,12 +4,14 @@ Arena Ledger is a browser-based Three.js arena FPS with three battlegrounds, thr
 
 ## Play
 
-Serve the `game/` directory over HTTP, or open the published [GitHub Pages game](https://judetulel.github.io/arena-ledger/). Choose a loadout and select **Join Game** to wait for a shared-room match with at least five compatible players. **Practice vs Bots** starts a local match immediately. Controls: WASD to move, Space to jump, Shift to slide, E to dash, mouse to aim, left click to fire, R to reload and 1–6 to switch weapons.
+Serve the `game/` directory over HTTP, or open the published [GitHub Pages game](https://judetulel.github.io/arena-ledger/). Choose a loadout and select **Quick Play → Play free** to queue for a shared-room match with at least three compatible players. **Practice vs Bots** starts a local match immediately. Controls include WASD to move, Space to jump, Shift to slide, E to dash, mouse to aim, left click to fire, R to reload and 1–6 to switch weapons.
 
 Demo tokens are local browser progression: kills grant 1.2 and deaths deduct 1.2. Automatic respawn requires a pre-death balance of at least 2.0; otherwise, use the game-only demo top-up to reach 2.0 before choosing **Respawn Now**. These test balances are stored in the browser and are not connected to a wallet, payment service or smart contract.
 
+For Onyx Quick Play at 2 testnet GNOT and custom-priced private rooms, configure the rewards realm using the [deployment guide](contracts/rewards/README.md).
+
 ## Multiplayer note
 
-The published client is static GitHub Pages and currently uses PeerJS with one browser acting as the room host/relay. This is a casual prototype, not authoritative matchmaking or a secure competitive referee. Five-player queue visibility depends on clients sharing a room and the host browser staying reachable. Ranked, persistent or prize-bearing multiplayer requires a dedicated server.
+The published client is static GitHub Pages and uses PeerJS with one browser acting as the room host and relay. Queue visibility depends on clients sharing a room and the host browser staying reachable. Onyx payouts use player approvals of peer-reported scores. Competitive play calls for an authoritative referee.
 
 Weapon models in `game/models/quaternius/` are selected from the user-supplied Ultimate Gun Pack by Quaternius. Its included notice dedicates the models to the public domain under CC0 1.0 Universal.
