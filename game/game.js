@@ -174,6 +174,7 @@ const lobbyPreviews = [];
 const weaponModelCache = new Map();
 // Character model bundles keyed by asset filename (soldier.glb, marine.glb, ...).
 const characterModels = new Map();
+let menuDanceClip = null;
 let muzzleFlash = null;
 let muzzleLight = null;
 let toastTimer = 0;
@@ -555,6 +556,36 @@ function alignHeldWeapon(entity) {
   mount.quaternion.copy(handWorld.invert().multiply(actorWorld));
 }
 
+function getSkinnedBoneMap(root) {
+  const bones = new Map();
+  root.traverse((obj) => {
+    if (!obj.isSkinnedMesh || !obj.skeleton) return;
+    for (const bone of obj.skeleton.bones) {
+      const sourceName = bone.name.replace(/_\d+$/, '');
+      if (!bones.has(sourceName)) bones.set(sourceName, bone.name);
+    }
+  });
+  return bones;
+}
+
+function retargetClipToBones(sourceClip, bones) {
+  const clip = sourceClip.clone();
+  clip.tracks = [];
+  for (const sourceTrack of sourceClip.tracks) {
+    // Preserve each imported rig's local joint offsets; retarget rotations only.
+    if (!/\.quaternion$/i.test(sourceTrack.name)) continue;
+    const propertyIndex = sourceTrack.name.lastIndexOf('.');
+    if (propertyIndex < 0) continue;
+    const target = sourceTrack.name.slice(0, propertyIndex);
+    const targetBone = bones.get(target.replace(/_\d+$/, ''));
+    if (!targetBone) continue;
+    const track = sourceTrack.clone();
+    track.name = `${targetBone}${sourceTrack.name.slice(propertyIndex)}`;
+    clip.tracks.push(track);
+  }
+  return clip;
+}
+
 function attachAvatarWeapon(entity) {
   if (!entity.weaponMount) return;
   while (entity.weaponMount.children.length) {
@@ -604,21 +635,56 @@ async function loadWeaponModels() {
 
 function attachSoldierModel(entity) {
   const bundle = characterModels.get(entity.modelAsset) || characterModels.get(DEFAULT_MODEL_ASSET);
-  if (!bundle || !bundle.scene || entity.soldierModel) return;
+  if (!bundle || !bundle.scene || entity.soldierModelSource === bundle.scene) return;
+  if (entity.anim?.mixer) entity.anim.mixer.stopAllAction();
+  if (entity.soldierFacingRoot) {
+    entity.group.remove(entity.soldierFacingRoot);
+    disposeObject(entity.soldierFacingRoot);
+  }
+  entity.soldierModel = null;
+  entity.soldierModelSource = null;
+  entity.soldierFacingRoot = null;
+  entity.weaponMount = null;
+  entity.weaponMuzzle = null;
+  entity.anim = null;
   const model = cloneSkeleton(bundle.scene);
   model.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.userData.sharedGeometry = true;
     obj.material = obj.material.clone();
-    if (obj.material.color) obj.material.color.multiply(new THREE.Color(entity.tint));
+    if (entity.charId === 'scout' && obj.material.color) obj.material.color.multiply(new THREE.Color(entity.tint));
     obj.userData.entity = entity;
   });
-  const box = new THREE.Box3().setFromObject(model);
-  const height = box.max.y - box.min.y;
+  const sourceBounds = bundle.sourceBounds;
+  const height = sourceBounds ? sourceBounds.max.y - sourceBounds.min.y : 0;
   model.userData.normHeight = height;
-  if (height > 0) model.scale.setScalar(AVATAR_HEIGHT / height);
-  const scaled = new THREE.Box3().setFromObject(model);
-  model.position.y -= scaled.min.y;
+  if (entity.modelAsset === 'marine.glb' && height > 0) {
+    // Marine's file carries a model-space root scale; use pre-clone source bounds
+    // because SkeletonUtils produces misleading bind-space bounds for this rig.
+    const scale = AVATAR_HEIGHT / height;
+    model.scale.setScalar(scale);
+    model.position.set(-sourceBounds.getCenter(new THREE.Vector3()).x * scale,
+      -sourceBounds.min.y * scale,
+      -sourceBounds.getCenter(new THREE.Vector3()).z * scale);
+  } else if (entity.modelAsset === 'operators/heavy.glb' && height > 0) {
+    const scale = 1.5;
+    model.scale.setScalar(scale);
+    model.position.set(-sourceBounds.getCenter(new THREE.Vector3()).x * scale,
+      -sourceBounds.min.y * scale,
+      -sourceBounds.getCenter(new THREE.Vector3()).z * scale);
+  } else if (entity.modelAsset !== DEFAULT_MODEL_ASSET && height > 0) {
+    const scale = AVATAR_HEIGHT / height;
+    model.scale.setScalar(scale);
+    model.position.set(-sourceBounds.getCenter(new THREE.Vector3()).x * scale,
+      -sourceBounds.min.y * scale,
+      -sourceBounds.getCenter(new THREE.Vector3()).z * scale);
+  } else {
+    const box = new THREE.Box3().setFromObject(model);
+    const modelHeight = box.max.y - box.min.y;
+    if (modelHeight > 0) model.scale.setScalar(AVATAR_HEIGHT / modelHeight);
+    const scaled = new THREE.Box3().setFromObject(model);
+    model.position.y -= scaled.min.y;
+  }
 
   const facingRoot = new THREE.Group();
   facingRoot.name = 'soldier-facing-root';
@@ -626,20 +692,36 @@ function attachSoldierModel(entity) {
   facingRoot.add(model);
   entity.group.add(facingRoot);
   entity.soldierVisualRoot = facingRoot;
+  entity.soldierFacingRoot = facingRoot;
   entity.soldierModel = model;
+  entity.soldierModelSource = bundle.scene;
 
-  const hand = model.getObjectByName('mixamorig:RightHand')
+  let hand = null;
+  model.traverse((obj) => {
+    if (hand || !obj.isSkinnedMesh || !obj.skeleton) return;
+    hand = obj.skeleton.bones.find((bone) => /(?:mixamorig)?RightHand$/i.test(bone.name.replace(/_\d+$/, '')));
+  });
+  hand ||= model.getObjectByName('mixamorig:RightHand')
     || model.getObjectByName('mixamorigRightHand')
     || model.getObjectByName('RightHand');
   if (hand) {
     entity.weaponMount = new THREE.Group();
     entity.weaponMount.name = 'held-weapon-mount';
     hand.add(entity.weaponMount);
+    model.updateWorldMatrix(true, true);
+    const modelScale = model.getWorldScale(new THREE.Vector3());
+    const handScale = hand.getWorldScale(new THREE.Vector3());
+    const armatureScale = handScale.x / Math.max(modelScale.x, 0.0001);
+    if (armatureScale > 0.0001) entity.weaponMount.scale.setScalar(1 / armatureScale);
     attachAvatarWeapon(entity);
   }
   const mixer = new THREE.AnimationMixer(model);
   const actions = {};
-  for (const [name, clip] of Object.entries(bundle.clips || {})) actions[name] = mixer.clipAction(clip);
+  const clips = entity.modelAsset === DEFAULT_MODEL_ASSET ? bundle.clips : (bundle.combatClips || bundle.clips || {});
+  for (const [name, clip] of Object.entries(clips)) actions[name] = mixer.clipAction(clip);
+  for (const [name, clip] of Object.entries(bundle.clips || {})) {
+    if (!actions[name]) actions[name] = mixer.clipAction(clip);
+  }
   entity.anim = { mixer, actions, current: null, desired: null, action: null };
   mixer.addEventListener('finished', ({ action: finished }) => {
     if (entity.anim.current !== finished || !entity.anim.action) return;
@@ -654,24 +736,24 @@ function attachSoldierModel(entity) {
 
   // Bind-pose bounds miss this rig's animated proportions. Normalize its posed
   // skinned mesh from measured bounds, then align it with the gameplay root.
-  let posedBounds = getSkinnedWorldBounds(entity.group);
-  const targetHeight = AVATAR_HEIGHT * (Math.abs(entity.group.scale.y) || 1);
-  for (let pass = 0; pass < 3; pass++) {
-    const posedHeight = posedBounds.max.y - posedBounds.min.y;
-    if (!Number.isFinite(posedHeight) || posedHeight <= 0.001) break;
-    const ratio = targetHeight / posedHeight;
-    if (Math.abs(ratio - 1) < 0.001) break;
-    // The rig's bind-space transforms make the measured height respond
-    // quadratically to model scale, so converge with the square-root ratio.
-    model.scale.multiplyScalar(Math.sqrt(ratio));
+  if (entity.modelAsset === DEFAULT_MODEL_ASSET) {
+    let posedBounds = getSkinnedWorldBounds(entity.group);
+    const targetHeight = AVATAR_HEIGHT * (Math.abs(entity.group.scale.y) || 1);
+    for (let pass = 0; pass < 3; pass++) {
+      const posedHeight = posedBounds.max.y - posedBounds.min.y;
+      if (!Number.isFinite(posedHeight) || posedHeight <= 0.001) break;
+      const ratio = targetHeight / posedHeight;
+      if (Math.abs(ratio - 1) < 0.001) break;
+      model.scale.multiplyScalar(Math.sqrt(ratio));
+      entity.group.updateWorldMatrix(true, true);
+      posedBounds = getSkinnedWorldBounds(entity.group);
+    }
     entity.group.updateWorldMatrix(true, true);
     posedBounds = getSkinnedWorldBounds(entity.group);
-  }
-  entity.group.updateWorldMatrix(true, true);
-  posedBounds = getSkinnedWorldBounds(entity.group);
-  if (!posedBounds.isEmpty()) {
-    const parentScaleY = entity.group.scale.y || 1;
-    model.position.y += (entity.group.position.y - posedBounds.min.y) / parentScaleY;
+    if (!posedBounds.isEmpty()) {
+      const parentScaleY = entity.group.scale.y || 1;
+      model.position.y += (entity.group.position.y - posedBounds.min.y) / parentScaleY;
+    }
   }
   model.userData.normHeight = AVATAR_HEIGHT;
   alignHeldWeapon(entity);
@@ -791,7 +873,9 @@ async function loadSoldierModel() {
         inPlace.tracks = inPlace.tracks.filter(track => !/Hips\.position$/i.test(track.name));
         clips[clip.name.toLowerCase()] = inPlace;
       }
-      characterModels.set(asset, { scene: gltf.scene, clips });
+      gltf.scene.updateWorldMatrix(true, true);
+      const sourceBounds = new THREE.Box3().setFromObject(gltf.scene);
+      characterModels.set(asset, { scene: gltf.scene, clips, sourceBounds, animations: gltf.animations });
       console.info(`Arena Ledger: ${asset} loaded with ${Object.keys(clips).length} clips`);
     } catch (err) {
       console.warn(`Arena Ledger: ${asset} unavailable.`, err);
@@ -799,6 +883,22 @@ async function loadSoldierModel() {
   }));
   if (!characterModels.size) {
     console.warn('Arena Ledger: character models unavailable, using procedural bodies.');
+  }
+  const scoutBundle = characterModels.get(DEFAULT_MODEL_ASSET);
+  const heavyBundle = characterModels.get('operators/heavy.glb');
+  if (scoutBundle && heavyBundle) {
+    const bones = getSkinnedBoneMap(heavyBundle.scene);
+    heavyBundle.combatClips = Object.fromEntries(Object.entries(scoutBundle.clips).map(([name, clip]) => [
+      name, retargetClipToBones(clip, bones)
+    ]));
+    const embeddedDance = heavyBundle.animations?.reduce((longest, clip) =>
+      !longest || clip.duration > longest.duration ? clip : longest, null);
+    if (embeddedDance) {
+      menuDanceClip = embeddedDance.clone();
+      menuDanceClip.name = 'macarena';
+      menuDanceClip.tracks = menuDanceClip.tracks.filter((track) =>
+        !/Hips\.(?:position|translation)$/i.test(track.name) && !/\.scale$/i.test(track.name));
+    }
   }
   activeAvatars.forEach(attachSoldierModel);
   if (!state.started) createLobbyPreviews();
@@ -865,10 +965,22 @@ function createLobbyPreviews() {
     const entity = createAvatar(character.name, character.color, 'lobby', 'lobby-' + character.id, character.hp, 'carbine', character.id);
     entity.group.position.set(0, 0.1, 0.05);
     entity.group.rotation.y = Math.PI;
+    if (entity.charId === 'heavy') startLobbyDance(entity);
     lobbyScene.add(entity.group);
     lobbyPreviews.push(entity);
   });
   updateLobbyPreviewLayout();
+}
+function startLobbyDance(entity) {
+  if (!menuDanceClip || !entity?.anim?.mixer || !entity.soldierModel) return;
+  const clip = menuDanceClip.clone();
+  clip.tracks = clip.tracks.filter((track) => {
+    const target = track.name.slice(0, track.name.lastIndexOf('.'));
+    return !!entity.soldierModel.getObjectByName(target);
+  });
+  if (!clip.tracks.length) return;
+  entity.anim.actions.macarena = entity.anim.mixer.clipAction(clip);
+  playClip(entity, 'macarena', true, 0.12);
 }
 function updateLobbyPreviewLayout() {
   if (!lobbyPreviews.length) return;
@@ -1018,7 +1130,8 @@ function spawnBots(count) {
     const spot = spots[i % spots.length];
     const botWeapons = WEAPONS.filter((weapon) => weapon.modelAsset).map((weapon) => weapon.id);
     const botChar = CHARACTERS[i % CHARACTERS.length];
-    const bot = createAvatar(names[i % names.length], colorFromId(names[i]), 'bot', `bot-${i}`, 100, botWeapons[i % botWeapons.length] || 'carbine', botChar.id);
+    const bot = createAvatar(names[i % names.length], botChar.color, 'bot', `bot-${i}`, botChar.hp,
+      botWeapons[i % botWeapons.length] || 'carbine', botChar.id);
     bot.group.position.copy(spot);
     bot.spawn = spot.clone();
     bot.group.position.y = bot.spawn.y = state.world.groundHeight ?? 0;
@@ -1781,13 +1894,24 @@ function syncRemotes(dt, now) {
     }
     let remote = state.remotes.get(s.id);
     if (!remote) {
-      remote = createAvatar(String(s.name || 'RIVAL'), colorFromId(s.id), 'remote', s.id, Number(s.maxHp) || 100, s.weapon || 'carbine', s.charId || 'scout');
+      const remoteCharacter = characterById(s.charId || 'scout');
+      remote = createAvatar(String(s.name || 'RIVAL'), remoteCharacter.color, 'remote', s.id,
+        Number(s.maxHp) || remoteCharacter.hp, s.weapon || 'carbine', remoteCharacter.id);
       remote.lastRemoteShotSeq = Number(s.shotSeq) || 0;
       remote.lastRemoteHitSeq = Number(s.hitSeq) || 0;
       remote.wasReloading = !!s.reloading;
       scene.add(remote.group);
       state.remotes.set(s.id, remote);
     } else {
+      const remoteCharacter = characterById(s.charId || 'scout');
+      if (remote.charId !== remoteCharacter.id) {
+        remote.charId = remoteCharacter.id;
+        remote.modelAsset = remoteCharacter.model || DEFAULT_MODEL_ASSET;
+        remote.tint = remoteCharacter.color;
+        remote.maxHp = Number(s.maxHp) || remoteCharacter.hp;
+        remote.hp = Math.min(remote.hp, remote.maxHp);
+        attachSoldierModel(remote);
+      }
       const shotSeq = Number(s.shotSeq) || 0;
       if (shotSeq > (remote.lastRemoteShotSeq ?? shotSeq)) {
         const weapon = weaponById(s.weapon || remote.weaponId);

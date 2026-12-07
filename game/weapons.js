@@ -24,7 +24,7 @@ export const CHARACTERS = [
     hp: 140,
     speed: 5.6,
     color: 0xffa657,
-    model: 'soldier.glb',
+    model: 'operators/heavy.glb',
     blurb: 'Armoured bulwark. Soaks damage at a walking pace.'
   }
 ];
