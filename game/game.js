@@ -14,8 +14,8 @@ import {
 } from './queue.js';
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD,
-  levelForXp, levelProgress, characterById, weaponById, cssColor
-} from './weapons.js?v=2';
+  levelForXp, levelProgress, characterById, weaponById, cssColor, modelAssets
+} from './weapons.js?v=3';
 import { applyTokenDelta, canAutoRespawn, TOKEN_LOSS_PER_DEATH, AUTO_RESPAWN_MINIMUM, tokensNeededToRespawn } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
@@ -172,8 +172,8 @@ let viewModel = null;
 const activeAvatars = new Set();
 const lobbyPreviews = [];
 const weaponModelCache = new Map();
-let soldierScene = null;
-let soldierClips = {};
+// Character model bundles keyed by asset filename (soldier.glb, marine.glb, ...).
+const characterModels = new Map();
 let muzzleFlash = null;
 let muzzleLight = null;
 let toastTimer = 0;
@@ -603,8 +603,9 @@ async function loadWeaponModels() {
 }
 
 function attachSoldierModel(entity) {
-  if (!soldierScene || entity.soldierModel) return;
-  const model = cloneSkeleton(soldierScene);
+  const bundle = characterModels.get(entity.modelAsset) || characterModels.get(DEFAULT_MODEL_ASSET);
+  if (!bundle || !bundle.scene || entity.soldierModel) return;
+  const model = cloneSkeleton(bundle.scene);
   model.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.userData.sharedGeometry = true;
@@ -638,7 +639,7 @@ function attachSoldierModel(entity) {
   }
   const mixer = new THREE.AnimationMixer(model);
   const actions = {};
-  for (const [name, clip] of Object.entries(soldierClips)) actions[name] = mixer.clipAction(clip);
+  for (const [name, clip] of Object.entries(bundle.clips || {})) actions[name] = mixer.clipAction(clip);
   entity.anim = { mixer, actions, current: null, desired: null, action: null };
   mixer.addEventListener('finished', ({ action: finished }) => {
     if (entity.anim.current !== finished || !entity.anim.action) return;
@@ -676,11 +677,14 @@ function attachSoldierModel(entity) {
   alignHeldWeapon(entity);
 }
 
-function createAvatar(name, color, kind, id, hp, weaponId = state.weaponId) {
+const DEFAULT_MODEL_ASSET = 'soldier.glb';
+
+function createAvatar(name, color, kind, id, hp, weaponId = state.weaponId, charId = state.charId) {
   const group = new THREE.Group();
   const entity = {
     kind, id, name, hp, maxHp: hp, dead: false, respawnAt: 0, group, weaponId, weaponMount: null,
-    weaponMuzzle: null, procWeaponMuzzle: null, tint: color,
+    weaponMuzzle: null, procWeaponMuzzle: null, tint: color, charId,
+    modelAsset: characterById(charId).model || DEFAULT_MODEL_ASSET,
     nextTracer: 0, nextShot: 0
   };
   group.userData.entity = entity;
@@ -724,7 +728,7 @@ function createAvatar(name, color, kind, id, hp, weaponId = state.weaponId) {
     if (obj.isMesh) { obj.userData.entity = entity; entity.procMeshes.push(obj); }
   });
 
-  if (soldierScene) attachSoldierModel(entity);
+  if (characterModels.size) attachSoldierModel(entity);
   activeAvatars.add(entity);
   return entity;
 }
@@ -776,21 +780,27 @@ function updateLocomotion(ent, speed) {
 }
 
 async function loadSoldierModel() {
-  try {
-    const gltf = await new GLTFLoader().loadAsync('./models/soldier.glb?v=2');
-    soldierScene = gltf.scene;
-    soldierClips = {};
-    for (const clip of gltf.animations) {
-      const inPlace = clip.clone();
-      // The GLB's Hips.position tracks contain baked forward travel; gameplay owns root motion.
-      inPlace.tracks = inPlace.tracks.filter(track => !/Hips\.position$/i.test(track.name));
-      soldierClips[clip.name.toLowerCase()] = inPlace;
+  const assets = modelAssets();
+  await Promise.all(assets.map(async (asset) => {
+    try {
+      const gltf = await new GLTFLoader().loadAsync(`./models/${asset}?v=3`);
+      const clips = {};
+      for (const clip of gltf.animations) {
+        const inPlace = clip.clone();
+        // The GLB's Hips.position tracks contain baked forward travel; gameplay owns root motion.
+        inPlace.tracks = inPlace.tracks.filter(track => !/Hips\.position$/i.test(track.name));
+        clips[clip.name.toLowerCase()] = inPlace;
+      }
+      characterModels.set(asset, { scene: gltf.scene, clips });
+      console.info(`Arena Ledger: ${asset} loaded with ${Object.keys(clips).length} clips`);
+    } catch (err) {
+      console.warn(`Arena Ledger: ${asset} unavailable.`, err);
     }
-    activeAvatars.forEach(attachSoldierModel);
-    console.info('Arena Ledger: soldier model loaded with', Object.keys(soldierClips).length, 'clips');
-  } catch (err) {
-    console.warn('Arena Ledger: soldier model unavailable, using procedural bodies.', err);
+  }));
+  if (!characterModels.size) {
+    console.warn('Arena Ledger: character models unavailable, using procedural bodies.');
   }
+  activeAvatars.forEach(attachSoldierModel);
   if (!state.started) createLobbyPreviews();
 }
 
@@ -852,7 +862,7 @@ function clearLobbyPreviews() {
 function createLobbyPreviews() {
   clearLobbyPreviews();
   CHARACTERS.forEach((character) => {
-    const entity = createAvatar(character.name, character.color, 'lobby', 'lobby-' + character.id, character.hp, 'carbine');
+    const entity = createAvatar(character.name, character.color, 'lobby', 'lobby-' + character.id, character.hp, 'carbine', character.id);
     entity.group.position.set(0, 0.1, 0.05);
     entity.group.rotation.y = Math.PI;
     lobbyScene.add(entity.group);
@@ -1007,7 +1017,8 @@ function spawnBots(count) {
   for (let i = 0; i < count; i++) {
     const spot = spots[i % spots.length];
     const botWeapons = WEAPONS.filter((weapon) => weapon.modelAsset).map((weapon) => weapon.id);
-    const bot = createAvatar(names[i % names.length], colorFromId(names[i]), 'bot', `bot-${i}`, 100, botWeapons[i % botWeapons.length] || 'carbine');
+    const botChar = CHARACTERS[i % CHARACTERS.length];
+    const bot = createAvatar(names[i % names.length], colorFromId(names[i]), 'bot', `bot-${i}`, 100, botWeapons[i % botWeapons.length] || 'carbine', botChar.id);
     bot.group.position.copy(spot);
     bot.spawn = spot.clone();
     bot.group.position.y = bot.spawn.y = state.world.groundHeight ?? 0;
@@ -1770,7 +1781,7 @@ function syncRemotes(dt, now) {
     }
     let remote = state.remotes.get(s.id);
     if (!remote) {
-      remote = createAvatar(String(s.name || 'RIVAL'), colorFromId(s.id), 'remote', s.id, Number(s.maxHp) || 100, s.weapon || 'carbine');
+      remote = createAvatar(String(s.name || 'RIVAL'), colorFromId(s.id), 'remote', s.id, Number(s.maxHp) || 100, s.weapon || 'carbine', s.charId || 'scout');
       remote.lastRemoteShotSeq = Number(s.shotSeq) || 0;
       remote.lastRemoteHitSeq = Number(s.hitSeq) || 0;
       remote.wasReloading = !!s.reloading;

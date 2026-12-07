@@ -6,6 +6,7 @@ export const CHARACTERS = [
     hp: 80,
     speed: 10.2,
     color: 0x45d7ff,
+    model: 'soldier.glb',
     blurb: 'Fast and elusive. Lower health, rapid repositioning.'
   },
   {
@@ -14,6 +15,7 @@ export const CHARACTERS = [
     hp: 100,
     speed: 7.8,
     color: 0x6f9dff,
+    model: 'marine.glb',
     blurb: 'Balanced all-rounder. No weaknesses, no excuses.'
   },
   {
@@ -22,9 +24,15 @@ export const CHARACTERS = [
     hp: 140,
     speed: 5.6,
     color: 0xffa657,
+    model: 'soldier.glb',
     blurb: 'Armoured bulwark. Soaks damage at a walking pace.'
   }
 ];
+
+// Every distinct character model the game ships. Loaded once at startup.
+export function modelAssets() {
+  return [...new Set(CHARACTERS.map((c) => c.model).filter(Boolean))];
+}
 
 // Damage / rounds-per-minute / magazine / spread (radians) / level gate.
 // Weapon props are mounted along +X after any asset-specific rotation.
