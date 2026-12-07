@@ -261,7 +261,7 @@ function buildAtoll(scene) {
   });
 
   // Sand shelf and wind-shaped dunes.
-  b.cylinder(0, -0.32, 0, 31, 33, 0.64, 0xd8b87b, { segments: 40, collide: false });
+  b.cylinder(0, -0.32, 0, 31, 33, 0.64, 0xd8b87b, { segments: 40, collide: true});
   b.ground(70, 70, 0xe2c489, 0.02, { segsX: 18, segsZ: 18, shootable: false });
   for (let i = 0; i < 22; i++) {
     const a = rand() * Math.PI * 2;

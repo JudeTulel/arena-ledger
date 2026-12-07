@@ -15,7 +15,7 @@ import {
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD,
   levelForXp, levelProgress, characterById, weaponById, cssColor
-} from './weapons.js';
+} from './weapons.js?v=2';
 import { applyTokenDelta, canAutoRespawn, TOKEN_LOSS_PER_DEATH, AUTO_RESPAWN_MINIMUM, tokensNeededToRespawn } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
@@ -417,7 +417,7 @@ function createWeaponAssembly(id) {
   if (!source) return createProceduralWeapon(id);
   const assembly = new THREE.Group();
   const mount = new THREE.Group();
-  mount.rotation.y = Math.PI / 2; // Quaternius props point down +X; character forward is -Z.
+  mount.rotation.y = Math.PI / 2; // Convert the prepared +X barrel direction to character forward (-Z).
   const model = source.clone(true);
   const muzzlePoint = new THREE.Object3D();
   muzzlePoint.name = 'weapon-muzzle';
@@ -440,7 +440,7 @@ function createWeaponAssembly(id) {
     model.position.set(-gripX * scale, -gripY * scale, -gripZ * scale);
     muzzlePoint.position.set(
       (bounds.max.x - gripX) * scale,
-      ((bounds.min.y + bounds.max.y) * 0.5 - gripY) * scale,
+      (bounds.min.y + size.y * (weapon.muzzleY ?? 0.5) - gripY) * scale,
       0
     );
   }
@@ -573,6 +573,14 @@ async function loadWeaponModels() {
   const jobs = WEAPONS.filter((weapon) => weapon.modelAsset).map(async (weapon) => {
     if (weaponModelCache.has(weapon.modelAsset)) return;
     try {
+      if (weapon.modelAsset.endsWith('.glb')) {
+        const { scene: model } = await new GLTFLoader().loadAsync(new URL(weapon.modelAsset, basePath).href);
+        const source = new THREE.Group();
+        model.rotation.y = weapon.modelYaw ?? 0;
+        source.add(model);
+        weaponModelCache.set(weapon.modelAsset, source);
+        return;
+      }
       const materials = await new MTLLoader().setPath(basePath).loadAsync(`${weapon.modelAsset}.mtl`);
       materials.preload();
       const object = await new OBJLoader().setMaterials(materials).setPath(basePath).loadAsync(`${weapon.modelAsset}.obj`);

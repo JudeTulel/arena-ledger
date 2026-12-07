@@ -27,7 +27,7 @@ export const CHARACTERS = [
 ];
 
 // Damage / rounds-per-minute / magazine / spread (radians) / level gate.
-// Quaternius OBJ props are oriented down +X; the runtime aligns the grip to the right hand.
+// Weapon props are mounted along +X after any asset-specific rotation.
 export const WEAPONS = [
   {
     id: 'carbine', name: 'CARBINE', level: 1, damage: 26, rpm: 420, magazine: 30,
@@ -63,6 +63,7 @@ export const WEAPONS = [
     id: 'launcher', name: 'LAUNCHER', level: 3, damage: 92, rpm: 52, magazine: 3,
     spread: 0.006, range: 130, projectileSpeed: 74, pellets: 1, reload: 2.6, auto: false,
     splash: 5.5, visualLength: 1.08,
+    modelAsset: 'launcher.glb', modelYaw: Math.PI / 2, gripX: 0.24, gripY: 0.38, muzzleY: 0.71,
     color: 0xff6f91, blurb: 'Explosive payload with splash damage.'
   }
 ];
