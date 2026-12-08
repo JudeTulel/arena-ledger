@@ -666,12 +666,6 @@ function attachSoldierModel(entity) {
     model.position.set(-sourceBounds.getCenter(new THREE.Vector3()).x * scale,
       -sourceBounds.min.y * scale,
       -sourceBounds.getCenter(new THREE.Vector3()).z * scale);
-  } else if (entity.modelAsset === 'operators/heavy.glb' && height > 0) {
-    const scale = 1.5;
-    model.scale.setScalar(scale);
-    model.position.set(-sourceBounds.getCenter(new THREE.Vector3()).x * scale,
-      -sourceBounds.min.y * scale,
-      -sourceBounds.getCenter(new THREE.Vector3()).z * scale);
   } else if (entity.modelAsset !== DEFAULT_MODEL_ASSET && height > 0) {
     const scale = AVATAR_HEIGHT / height;
     model.scale.setScalar(scale);
@@ -865,7 +859,7 @@ async function loadSoldierModel() {
   const assets = modelAssets();
   await Promise.all(assets.map(async (asset) => {
     try {
-      const gltf = await new GLTFLoader().loadAsync(`./models/${asset}?v=3`);
+      const gltf = await new GLTFLoader().loadAsync(`./models/${asset}?v=4`);
       const clips = {};
       for (const clip of gltf.animations) {
         const inPlace = clip.clone();
@@ -887,10 +881,16 @@ async function loadSoldierModel() {
   const scoutBundle = characterModels.get(DEFAULT_MODEL_ASSET);
   const heavyBundle = characterModels.get('operators/heavy.glb');
   if (scoutBundle && heavyBundle) {
-    const bones = getSkinnedBoneMap(heavyBundle.scene);
-    heavyBundle.combatClips = Object.fromEntries(Object.entries(scoutBundle.clips).map(([name, clip]) => [
-      name, retargetClipToBones(clip, bones)
-    ]));
+    // The heavy ships its own motion set. Retargeting the scout's clips onto it
+    // only exists as a fallback for a heavy model that carries no clips of its own.
+    const essential = ['idle', 'run', 'shoot', 'reload', 'death'];
+    const needsRetarget = !heavyBundle.clips || essential.some((name) => !heavyBundle.clips[name]);
+    if (needsRetarget) {
+      const bones = getSkinnedBoneMap(heavyBundle.scene);
+      heavyBundle.combatClips = Object.fromEntries(Object.entries(scoutBundle.clips).map(([name, clip]) => [
+        name, retargetClipToBones(clip, bones)
+      ]));
+    }
     const embeddedDance = heavyBundle.animations?.reduce((longest, clip) =>
       !longest || clip.duration > longest.duration ? clip : longest, null);
     if (embeddedDance) {
