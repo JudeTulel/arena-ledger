@@ -30,6 +30,8 @@ const MATCH_DURATION_MS = 60_000;
 // The imported soldier faces +Z; gameplay and the camera use -Z as forward.
 const MODEL_FORWARD_YAW = Math.PI;
 const AVATAR_HEIGHT = 1.9;
+// Source GLB bounds understate the skinned run-pose height relative to Scout.
+const IMPORTED_OPERATOR_HEIGHT = AVATAR_HEIGHT * 1.14;
 const myId = 'PL-' + Math.random().toString(36).slice(2, 8).toUpperCase();
 const keys = new Set();
 const raycaster = new THREE.Raycaster();
@@ -661,13 +663,13 @@ function attachSoldierModel(entity) {
   if (entity.modelAsset === 'marine.glb' && height > 0) {
     // Marine's file carries a model-space root scale; use pre-clone source bounds
     // because SkeletonUtils produces misleading bind-space bounds for this rig.
-    const scale = AVATAR_HEIGHT / height;
+    const scale = IMPORTED_OPERATOR_HEIGHT / height;
     model.scale.setScalar(scale);
     model.position.set(-sourceBounds.getCenter(new THREE.Vector3()).x * scale,
       -sourceBounds.min.y * scale,
       -sourceBounds.getCenter(new THREE.Vector3()).z * scale);
   } else if (entity.modelAsset !== DEFAULT_MODEL_ASSET && height > 0) {
-    const scale = AVATAR_HEIGHT / height;
+    const scale = IMPORTED_OPERATOR_HEIGHT / height;
     model.scale.setScalar(scale);
     model.position.set(-sourceBounds.getCenter(new THREE.Vector3()).x * scale,
       -sourceBounds.min.y * scale,
