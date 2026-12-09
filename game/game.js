@@ -5,6 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
+import { Vfx } from './fx.js?v=2';
 import { createRewards } from './rewards.js?v=3';
 import { MAPS, getMap } from './maps.js?v=2';
 import { findWalkablePath } from './navigation.js';
@@ -67,6 +68,7 @@ const canvas = renderer.domElement;
 canvas.tabIndex = 0;
 
 const scene = new THREE.Scene();
+const vfx = new Vfx(scene, new URL('./images/fx/', import.meta.url).href);
 const camera = new THREE.PerspectiveCamera(76, window.innerWidth / window.innerHeight, 0.05, 420);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
@@ -1151,6 +1153,7 @@ function spawnBots(count) {
 
 function setupWorld(mapId) {
   clearProjectiles();
+  vfx.clear();
   if (state.world) state.world.dispose();
   if (state.playerAvatar) {
     stopEntitySounds(state.playerAvatar);
@@ -1239,23 +1242,11 @@ function findEntity(obj) {
 }
 
 function spawnImpact(point, color) {
-  const mesh = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(0.11, 0),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1, depthWrite: false })
-  );
-  mesh.position.copy(point);
-  scene.add(mesh);
-  state.effects.push({ obj: mesh, ttl: 0.28, max: 0.28, kind: 'impact' });
+  vfx.impact(point, color);
 }
 
 function spawnExplosion(point, color) {
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(1, 12, 10),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.55, wireframe: true, depthWrite: false })
-  );
-  mesh.position.copy(point);
-  scene.add(mesh);
-  state.effects.push({ obj: mesh, ttl: 0.38, max: 0.38, kind: 'boom' });
+  vfx.explosion(point, color);
 }
 
 function avatarMuzzleWorld(entity) {
@@ -1443,12 +1434,20 @@ function explode(point, weapon, excludedEntity = null) {
   spawnExplosion(point, weapon.color);
   const radius = weapon.splash || 0;
   if (!radius) return;
+  let killed = 0;
   for (const ent of [...state.bots, ...state.remotes.values()]) {
     if (ent === excludedEntity || ent.dead || !ent.group.visible) continue;
     const centre = ent.group.position.clone().setY(1.1);
     const d = centre.distanceTo(point);
-    if (d < radius) applyHit(ent, weapon.damage * (1 - d / radius), weapon, centre);
+    if (d < radius) {
+      applyHit(ent, weapon.damage * (1 - d / radius), weapon, centre);
+      if (ent.dead) {
+        killed += 1;
+        vfx.skull(ent.group.position);
+      }
+    }
   }
+  if (killed > 1) vfx.skull(point, 1.25);
 }
 
 function applyHit(ent, damage, weapon, point) {
@@ -1639,6 +1638,7 @@ function endMatch(now = performance.now()) {
 
 function returnToLobby() {
   rewardRound = null;
+  vfx.clear();
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
   for (const avatar of activeAvatars) stopEntitySounds(avatar);
   clearProjectiles();
@@ -1997,6 +1997,7 @@ function syncRemotes(dt, now) {
 
 function updateEffects(dt) {
   state.hitDirectionTimer = Math.max(0, state.hitDirectionTimer - dt);
+  vfx.update(dt);
   for (let i = state.effects.length - 1; i >= 0; i--) {
     const effect = state.effects[i];
     effect.ttl -= dt;
@@ -2875,10 +2876,11 @@ createLobbyPreviews();
 loadGameAudio();
 loadSoldierModel();
 loadWeaponModels();
+vfx.load();
 updateQueueUI(1);
 if (inviteCode) $('queue-detail').textContent = `Invite code ${inviteCode} is ready. Click Join Room to connect.`;
 initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode, vfx };
 requestAnimationFrame(frame);
