@@ -5,7 +5,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
-import { Vfx } from './fx.js?v=2';
+import { Vfx } from './fx.js?v=3';
 import { createRewards } from './rewards.js?v=3';
 import { MAPS, getMap } from './maps.js?v=2';
 import { findWalkablePath } from './navigation.js';
@@ -68,10 +68,10 @@ const canvas = renderer.domElement;
 canvas.tabIndex = 0;
 
 const scene = new THREE.Scene();
-const vfx = new Vfx(scene, new URL('./images/fx/', import.meta.url).href);
 const camera = new THREE.PerspectiveCamera(76, window.innerWidth / window.innerHeight, 0.05, 420);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
+const vfx = new Vfx(scene, new URL('./images/fx/', import.meta.url).href, camera);
 const audioListener = new THREE.AudioListener();
 camera.add(audioListener);
 

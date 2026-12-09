@@ -26,9 +26,11 @@ function vec(point) {
 }
 
 export class Vfx {
-  constructor(scene, basePath) {
+  constructor(scene, basePath, camera = null) {
     this.scene = scene;
     this.basePath = basePath;
+    this.camera = camera;
+    this.planeGeometry = new THREE.PlaneGeometry(1, 1);
     this.live = [];
     this.textures = {};
     this.maxParticles = 420;
@@ -55,23 +57,24 @@ export class Vfx {
   sprite(key, opts) {
     const frames = this.textures[key];
     if (!frames || !frames.length) return null;
-    const material = new THREE.SpriteMaterial({
+    const material = new THREE.MeshBasicMaterial({
       map: frames[0],
       color: opts.color ?? 0xffffff,
       transparent: true,
       depthWrite: false,
+      side: THREE.DoubleSide,
       blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       opacity: opts.opacity ?? 1,
-      rotation: opts.rotation ?? 0,
     });
-    const sprite = new THREE.Sprite(material);
-    sprite.position.copy(opts.pos);
+    const mesh = new THREE.Mesh(this.planeGeometry, material);
+    mesh.position.copy(opts.pos);
     const size = opts.size ?? 1;
-    sprite.scale.set(size, size, 1);
-    this.scene.add(sprite);
+    mesh.scale.set(size, size, 1);
+    if (this.camera) mesh.quaternion.copy(this.camera.quaternion);
+    this.scene.add(mesh);
     return this._track({
-      obj: sprite,
-      skin: 'sprite',
+      obj: mesh,
+      skin: 'billboard',
       frames,
       age: 0,
       life: opts.life ?? 1,
@@ -180,7 +183,7 @@ export class Vfx {
     const p = this.live[index];
     if (!p) return;
     this.scene.remove(p.obj);
-    if (p.obj.geometry) p.obj.geometry.dispose();
+    if (p.obj.geometry && p.obj.geometry !== this.planeGeometry) p.obj.geometry.dispose();
     if (p.obj.material) p.obj.material.dispose();
     this.live.splice(index, 1);
   }
@@ -332,9 +335,11 @@ export class Vfx {
       const grow = easeOut(Math.min(1, t * 1.6));
       const s = p.size0 + (p.size1 - p.size0) * grow;
       o.scale.set(s, s, 1);
-      if (p.spin) {
-        if (p.skin === 'sprite') o.material.rotation = p.rot0 + p.spin * t;
-        else o.rotation.z = p.rot0 + p.spin * t;
+      if (p.skin === 'billboard') {
+        if (this.camera) o.quaternion.copy(this.camera.quaternion);
+        o.rotateZ((p.rot0 || 0) + p.spin * t);
+      } else if (p.spin) {
+        o.rotation.z = p.rot0 + p.spin * t;
       }
       const fadeIn = p.fadeIn > 0 ? Math.min(1, t / p.fadeIn) : 1;
       o.material.opacity = p.opacity * fadeIn * Math.pow(1 - t, p.fadePow);
