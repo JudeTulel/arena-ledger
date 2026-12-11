@@ -65,12 +65,16 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
 
   async function load(id) {
     const fields = (await read(id)).split('|');
-    if (fields.length !== 12 && fields.length !== 13) throw new Error('Onyx match not found.');
-    const [host, map, minimum, joinUntil, starts, voteUntil, boost, closed, roster, result, proposal, publicRoom, price = String(LEGACY_ENTRY)] = fields;
+    if (fields.length < 12 || fields.length > 14) throw new Error('Onyx match not found.');
+    const [host, map, minimum, joinUntil, starts, voteUntil, boost, closed, addresses, result, proposal, publicRoom, price = String(LEGACY_ENTRY), basePool] = fields;
     const entry = Number(price);
     if (!Number.isSafeInteger(entry) || entry < 1 || entry > MAX_ENTRY) throw new Error('Invalid Onyx entry price.');
+    const roster = addresses.split(',');
+    // Older realms took a 40% share from every room and omitted the base pool.
+    const prizePool = basePool === undefined ? roster.length * (entry - Math.floor(entry * 40 / 100)) : Number(basePool);
+    if (!Number.isSafeInteger(prizePool) || prizePool < 0 || prizePool > roster.length * entry) throw new Error('Invalid Onyx prize pool.');
     match = { id, host, map, minimum: Number(minimum), joinUntil: Number(joinUntil), starts: Number(starts),
-      voteUntil: Number(voteUntil), boost: Number(boost), closed: closed === '1', roster: roster.split(','), result, proposal, publicRoom: publicRoom === 'true', entry };
+      voteUntil: Number(voteUntil), boost: Number(boost), closed: closed === '1', roster, result, proposal, publicRoom: publicRoom === 'true', entry, prizePool };
     if (pendingOpen === id) pendingOpen = '';
     return match;
   }
@@ -92,8 +96,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     const scores = table.split(',').map((row) => row.split(':').map(Number));
     const order = match.roster.map((account, index) => ({account, index, kills: scores[index][0], deaths: scores[index][1]}))
       .sort((a, b) => b.kills - a.kills || a.index - b.index);
-    const communityShare = Math.floor(match.entry * 40 / 100);
-    const pool = match.roster.length * (match.entry - communityShare) + match.boost;
+    const pool = match.prizePool + match.boost;
     const second = Math.floor(pool * 30 / 100);
     const third = Math.floor(pool * 10 / 100);
     const payouts = [pool - second - third, second, third];
@@ -161,7 +164,8 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       const vote = ballot?.id === id && ballot.account === account ? ballot.value : '';
       const own = vote === 'disputed' ? ' You disputed the result.'
         : vote ? ' Your vote is recorded.' : ' Approve in Adena if the table agrees with your match record.';
-      status(`${count} of ${needed} approvals · ${formatGnot(match.boost)} GNOT boost.${own}`);
+      const bonus = match.boost > 0 ? ` · ${formatGnot(match.boost)} GNOT boost` : '';
+      status(`${count} of ${needed} approvals${bonus}.${own}`);
     } else {
       status(`Waiting for the result table. ${needed} wallet approvals are required.`);
     }

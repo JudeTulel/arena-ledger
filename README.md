@@ -8,7 +8,7 @@ Serve the `game/` directory over HTTP, or open the published [GitHub Pages game]
 
 Demo tokens are local browser progression: kills grant 1.2 and deaths deduct 1.2. Automatic respawn requires a pre-death balance of at least 2.0; otherwise, use the game-only demo top-up to reach 2.0 before choosing **Respawn Now**. These test balances are stored in the browser and are not connected to a wallet, payment service or smart contract.
 
-For Onyx Quick Play at 2 testnet GNOT and custom-priced private rooms, configure the rewards realm using the [deployment guide](contracts/rewards/README.md).
+Onyx Quick Play costs 2 testnet GNOT per seat and supports 3–10 players. When a match starts, the realm doubles its prize pool if the available community pool can cover the full bonus of 1.2 GNOT per seated player. Paid private rooms use custom prices and send a 3% settlement fee to the deployer. [Rewards deployment guide](contracts/rewards/README.md)
 
 ## Multiplayer note
 

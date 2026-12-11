@@ -2,7 +2,7 @@
 
 The realm uses native ugnot (1 GNOT = 1,000,000 ugnot). Onyx Quick Play costs 2 GNOT per seat. For a paid private room, select **Monetise room** under **Private Rooms**, select **Host Room**, and set the price in GNOT. The host pays the same fixed price as every entrant. `OpenPaid` accepts the price in ugnot, from 1 to 1,000,000,000,000. Players can enter the 12-character code under **Join Room** and see the on-chain price before paying.
 
-Upon settlement, 40% of each entry, rounded down to a whole ugnot, goes to the community pool. The rest funds ranked prizes. An expired match returns the full entry price to each wallet and releases any reserved boost.
+Upon settlement, Quick Play puts 40% of each entry into the community pool. Paid private rooms send 3% of the combined entries directly to the deployer's wallet. The community share per Quick Play entry and the private room fee are rounded down to whole ugnot. The rest funds ranked prizes. An expired match returns the full entry price to each wallet and releases any reserved Quick Play boost.
 
 Reward matches lock 3–10 wallets. Quick Play uses a shared public match with a minimum of three. A seated player can start a ready public match. Private matches use a 12-character code and only the match creator can start. Once started, the roster is fixed and the round lasts 60 seconds. The game sends the peer-reported kills and deaths to the end screen. Each wallet can approve one table by transaction. The realm computes a strict majority against the frozen roster and credits 60%, 30%, and 10% of the prize pool to the top three. Earlier roster seats break kill ties. Integer rounding remainder goes to first place.
 
@@ -40,8 +40,10 @@ Once the realm is enabled and the query returns **Arena Rewards**, paste its pac
 
 Test with three separate funded Adena wallets. Open a private match at a custom price such as 0.002501 GNOT and verify that all three wallets send exactly `2501ugnot`. Repeat with Onyx Quick Play at `2000000ugnot`. Start each round and enter the arena. Review the same score table with two wallets, select **Sign to approve result**, and confirm each transaction in Adena. Verify a winning wallet's claim on Onyx. Use another match to test expiry and refund at the custom price.
 
-## Boost schedule
+## Automatic Quick Play boosts
 
-For the target UTC date, the deployer submits `CommitBoost(day, commitment)` on an earlier UTC day. `day` is the integer Unix timestamp divided by 86,400. `commitment` is the lowercase SHA-256 hex digest of `arena-rewards-boost-v1:<day>:<secret>`. Pick a fresh cryptographically random secret of 32–128 characters. Publish the secret at the start of the target UTC day and submit `RevealBoost(secret)`. One hour is picked in each eight-hour segment. At match start the realm reserves up to one extra base prize pool from funds already in the community pool. If funds are insufficient, the match receives the available amount.
+When a Quick Play match starts, the realm locks the roster and checks the available community pool. The base prize pool is **1.2 GNOT per seated player**, so the threshold is 3.6 GNOT for three players, 6 GNOT for five, and 12 GNOT for ten. If the community pool covers that amount, the realm reserves the full bonus and doubles the prizes. A match that falls below the threshold starts with its usual prizes.
 
-The operator knows the schedule before reveal and can withhold the secret. A missed reveal leaves that day unboosted. Treat this as operator-seeded testnet randomness. PeerJS reports are unverified gameplay claims, and a colluding majority can approve inaccurate scores. Keep stakes testnet-only and use independent replay verification before sponsoring prizes.
+Reservations reduce the balance available to other matches immediately. The current match's 40% contribution enters the community pool only when its result settles. Expiry releases the reserved bonus and refunds every entry in full. Paid private rooms are outside the boost system. The start transaction handles the check automatically.
+
+PeerJS reports are unverified gameplay claims, and a colluding majority can approve inaccurate scores. Keep stakes testnet-only and use independent replay verification before sponsoring prizes.
