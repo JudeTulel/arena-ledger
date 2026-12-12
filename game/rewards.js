@@ -478,5 +478,19 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     settlementEl('settlement-lobby').addEventListener('click', () => closeSettlement(true));
   }());
 
-  return { open, record, openSettlement, closeSettlement, rememberCallsign };
+  /** Opens a paid private room on Onyx and returns true once it is confirmed. */
+  async function openPaidRoom({ id, map, minimum, entry }) {
+    const confirmed = await transaction('OpenPaid', [id, map, String(minimum), String(entry)], `${entry}ugnot`);
+    return !!confirmed;
+  }
+
+  return {
+    open,
+    record,
+    openSettlement,
+    closeSettlement,
+    rememberCallsign,
+    openPaidRoom,
+    parseEntry: (value) => entryPrice(value),
+  };
 }

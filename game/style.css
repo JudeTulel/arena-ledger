@@ -237,6 +237,27 @@ button { color: inherit; }
 .settlement-actions button.ghost { border-color: rgba(255,255,255,.18); background: transparent; color: #c3d0d3; }
 .settlement-actions button:disabled { opacity: .45; cursor: not-allowed; }
 .settlement-note { margin: 12px 0 0; color: #6d7b7f; font-size: 9px; letter-spacing: .3px; }
+
+.paid-room-panel { display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; margin-top: 10px; padding: 11px; border: 1px solid rgba(216,255,68,.22); background: rgba(216,255,68,.04); }
+.paid-room-panel > * { min-width: 0; }
+.paid-room-wallet-btn, .paid-room-create, .paid-room-confirm { white-space: normal; line-height: 1.25; padding: 6px 10px; }
+.paid-room-price { display: grid; gap: 4px; }
+.paid-room-price span { color: #8b999a; font-size: 8px; font-weight: 700; letter-spacing: 1.6px; }
+.paid-room-price input { width: 100%; min-height: 36px; padding: 0 10px; color: #eef4f5; border: 1px solid var(--line); background: rgba(0,0,0,.24); font: 700 13px var(--mono, monospace); }
+.paid-room-wallet { margin: 0; color: #93a1a5; font-size: 10px; letter-spacing: .3px; word-break: break-all; }
+.paid-room-wallet.connected { color: var(--lime); }
+.paid-room-wallet-btn, .paid-room-create, .paid-room-confirm { width: 100%; min-height: 38px; cursor: pointer; border: 1px solid rgba(255,255,255,.18); background: transparent; color: #c7d3d6; font-size: 10px; font-weight: 800; letter-spacing: 1.1px; }
+.paid-room-create, .paid-room-confirm { border-color: var(--lime); background: var(--lime); color: #18200d; }
+.paid-room-wallet-btn:disabled, .paid-room-create:disabled, .paid-room-confirm:disabled { opacity: .45; cursor: not-allowed; }
+.paid-room-stage { display: grid; grid-template-columns: minmax(0,1fr); gap: 7px; margin-top: 4px; padding-top: 10px; border-top: 1px dashed rgba(255,255,255,.14); }
+.paid-room-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.paid-room-code-row small { color: #8b999a; font-size: 8px; font-weight: 700; letter-spacing: 1.6px; }
+.paid-room-code-row button { margin-left: auto; }
+.paid-room-code-row strong { flex: 1 1 100%; order: 3; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--lime); font: 800 15px var(--mono, monospace); letter-spacing: 1.5px; }
+.paid-room-code-row button { min-height: 28px; padding: 0 9px; cursor: pointer; border: 1px solid rgba(255,255,255,.18); background: transparent; color: #c7d3d6; font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+.paid-room-summary { margin: 0; color: #8e9ca0; font-size: 10px; line-height: 1.5; }
+.paid-room-status { margin: 0; min-height: 14px; color: #a8b6b9; font-size: 10px; }
+.paid-room-status.error { color: var(--red); }
 @media (max-width: 640px) {
   .settlement-box { padding: 16px; }
   .settlement-box h2 { font-size: 26px; }

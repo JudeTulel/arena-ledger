@@ -101,6 +101,24 @@
             <label class="room-min-field" for="room-min-players"><span>MIN PLAYERS</span><input id="room-min-players" type="number" min="3" max="100" step="1" value="3" /></label>
             <button id="host-room-btn" type="button">CREATE ROOM</button>
             <label class="room-monetise"><input id="room-monetise" type="checkbox" /> Monetise room (Onyx)</label>
+            <div id="paid-room-panel" class="paid-room-panel hidden">
+              <label class="paid-room-price" for="paid-room-price"><span>ENTRY PRICE (GNOT)</span>
+                <input id="paid-room-price" type="text" inputmode="decimal" value="0.0025" autocomplete="off" />
+              </label>
+              <p id="paid-room-wallet" class="paid-room-wallet">Wallet not connected — connect Adena to fund the room.</p>
+              <button id="paid-room-wallet-btn" type="button" class="paid-room-wallet-btn">CONNECT WALLET</button>
+              <button id="paid-room-create-btn" type="button" class="paid-room-create">CREATE ROOM</button>
+              <div id="paid-room-stage" class="paid-room-stage hidden">
+                <div class="paid-room-code-row">
+                  <small>ROOM CODE</small>
+                  <strong id="paid-room-code">-------------</strong>
+                  <button id="paid-room-copy" type="button">COPY</button>
+                </div>
+                <p id="paid-room-summary" class="paid-room-summary"></p>
+                <button id="paid-room-confirm" type="button" class="paid-room-confirm">CONFIRM &amp; OPEN ON ONYX</button>
+              </div>
+              <p id="paid-room-status" class="paid-room-status" role="status" aria-live="polite"></p>
+            </div>
             <div class="room-code-field"><label class="visually-hidden" for="room-code-input">Room code</label><span class="join-room-row"><input id="room-code-input" type="text" maxlength="12" pattern="[A-Za-z0-9]{5}|[A-Za-z0-9]{12}" placeholder="Enter room code" autocomplete="off" /><button id="join-room-btn" type="button">JOIN ROOM</button></span></div>
           </fieldset>
           <div id="room-session-panel" class="room-session-panel hidden" aria-live="polite">
@@ -300,6 +318,6 @@
   </div>
 
   <script src="./wallet.js?v=6"></script>
-  <script type="module" src="./game.js?v=43"></script>
+  <script type="module" src="./game.js?v=44"></script>
 </body>
 </html>

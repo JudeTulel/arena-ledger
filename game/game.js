@@ -2364,6 +2364,117 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   return true;
 }
 
+/* ------------------------- paid private room (Onyx) ----------------------- */
+const paidRoom = { code: '', entry: 0, minimum: 3 };
+
+const gnotLabel = (ugnot) => (ugnot / 1e6).toFixed(6);
+
+function paidRoomEl(id) { return $(id); }
+
+function paidRoomStatus(message, tone = '') {
+  const el = paidRoomEl('paid-room-status');
+  el.textContent = message || '';
+  el.className = 'paid-room-status' + (tone ? ' ' + tone : '');
+}
+
+function paidRoomWalletLabel() {
+  const wallet = window.ArenaWallet;
+  const connected = !!(wallet && typeof wallet.isConnected === 'function' && wallet.isConnected());
+  const button = paidRoomEl('paid-room-wallet-btn');
+  const line = paidRoomEl('paid-room-wallet');
+  if (connected) {
+    const short = typeof wallet.getShortAddress === 'function' ? wallet.getShortAddress() : '';
+    button.textContent = 'WALLET CONNECTED';
+    button.disabled = false;
+    line.textContent = `Connected · ${short} — this wallet funds the room.`;
+    line.classList.add('connected');
+  } else {
+    button.textContent = 'CONNECT WALLET';
+    button.disabled = walletActionBusy;
+    line.textContent = 'Wallet not connected — connect Adena to fund the room.';
+    line.classList.remove('connected');
+  }
+  // Creating a room needs a wallet, the price field and a sanitised minimum.
+  const price = Number(paidRoomEl('paid-room-price').value.replace(',', '.'));
+  paidRoomEl('paid-room-create-btn').disabled = !connected || !Number.isFinite(price) || price <= 0;
+}
+
+function paidRoomCode() {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const bytes = new Uint8Array(12);
+  window.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (value) => alphabet[value % alphabet.length]).join('');
+}
+
+function showPaidRoomPanel(show) {
+  paidRoomEl('paid-room-panel').classList.toggle('hidden', !show);
+  $('host-room-btn').classList.toggle('hidden', show);
+  if (!show) {
+    paidRoomEl('paid-room-stage').classList.add('hidden');
+    paidRoom.code = '';
+    paidRoomStatus('');
+  } else {
+    paidRoomWalletLabel();
+  }
+}
+
+async function createPaidRoomDraft() {
+  if (state.queueing || state.started || state.roundEnded) return;
+  let entry;
+  try {
+    entry = rewards.parseEntry(paidRoomEl('paid-room-price').value);
+  } catch (error) {
+    paidRoomStatus(error.message, 'error');
+    return;
+  }
+  const minimum = Number($('room-min-players').value);
+  if (!Number.isInteger(minimum) || minimum < MIN_ROOM_PLAYERS || minimum > 10) {
+    paidRoomStatus('Choose a whole number of players from 3 to 10.', 'error');
+    return;
+  }
+  paidRoom.code = paidRoomCode();
+  paidRoom.entry = entry;
+  paidRoom.minimum = minimum;
+  paidRoomEl('paid-room-code').textContent = paidRoom.code;
+  const pool = Math.floor(minimum * entry * 97 / 100);
+  paidRoomEl('paid-room-summary').textContent =
+    `${gnotLabel(entry)} GNOT per seat · ${minimum} wallets · prize pool ${gnotLabel(pool)} GNOT after the 3% room fee. Nobody is charged until you confirm.`;
+  paidRoomEl('paid-room-stage').classList.remove('hidden');
+  paidRoomStatus('Room code reserved locally. Confirm to publish it on Onyx.');
+}
+
+async function confirmPaidRoom() {
+  if (!paidRoom.code) return;
+  const button = paidRoomEl('paid-room-confirm');
+  button.disabled = true;
+  paidRoomStatus('Approve the room payment in Adena…');
+  try {
+    const ok = await rewards.openPaidRoom({
+      id: paidRoom.code,
+      map: state.mapId,
+      minimum: paidRoom.minimum,
+      entry: paidRoom.entry,
+    });
+    if (!ok) {
+      paidRoomStatus('The room payment was not confirmed.', 'error');
+      return;
+    }
+    paidRoomStatus('Room is live on Onyx. Opening the lobby…');
+    const joined = await connectToRoom(paidRoom.code, 'host', paidRoom.minimum);
+    if (!joined) {
+      paidRoomStatus('Room opened on Onyx but the peer connection failed. Retry from ONYX MATCHES.', 'error');
+      return;
+    }
+    showPaidRoomPanel(false);
+    $('room-monetise').checked = false;
+  } catch (error) {
+    paidRoomStatus(error.message || String(error), 'error');
+  } finally {
+    button.disabled = false;
+    paidRoomWalletLabel();
+  }
+}
+
 async function createRoom() {
   if (state.queueing || state.started || state.roundEnded) return;
   const minimum = Number($('room-min-players').value);
@@ -2375,8 +2486,8 @@ async function createRoom() {
     return;
   }
   if (monetise) {
-    rewards.open();
-    $('rewards-price').focus();
+    showPaidRoomPanel(true);
+    paidRoomStatus('Set the entry price, connect Adena, then create the room.');
     return;
   }
   const code = randomRoomCode();
@@ -2547,6 +2658,8 @@ function refreshRealmActionState() {
   const connectButton = $('wallet-connect-btn');
   connectButton.textContent = connected ? `ADENA · ${wallet.getShortAddress()}` : 'CONNECT ADENA';
   connectButton.disabled = walletActionBusy;
+  const paidPanel = $('paid-room-panel');
+  if (paidPanel && !paidPanel.classList.contains('hidden')) paidRoomWalletLabel();
 }
 async function refreshRealmPanel() {
   const wallet = window.ArenaWallet;
@@ -2726,7 +2839,20 @@ $('room-code-input').addEventListener('input', () => {
   $('room-code-input').value = $('room-code-input').value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
 });
 $('room-monetise').addEventListener('change', () => {
-  $('room-min-players').max = $('room-monetise').checked ? '10' : String(MAX_ROOM_PLAYERS);
+  const monetise = $('room-monetise').checked;
+  $('room-min-players').max = monetise ? '10' : String(MAX_ROOM_PLAYERS);
+  showPaidRoomPanel(monetise);
+});
+$('paid-room-wallet-btn').addEventListener('click', async () => {
+  await connectAdena();
+  paidRoomWalletLabel();
+});
+$('paid-room-price').addEventListener('input', paidRoomWalletLabel);
+$('paid-room-create-btn').addEventListener('click', () => { createPaidRoomDraft().catch((error) => paidRoomStatus(error.message, 'error')); });
+$('paid-room-confirm').addEventListener('click', () => { confirmPaidRoom().catch((error) => paidRoomStatus(error.message, 'error')); });
+$('paid-room-copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(paidRoom.code); paidRoomStatus('Room code copied.'); }
+  catch (error) { paidRoomStatus('Select the code and copy it manually.', 'error'); }
 });
 $('room-code-input').addEventListener('keydown', (event) => {
   if (event.key === 'Enter') joinRoom().catch((err) => console.error(err));
