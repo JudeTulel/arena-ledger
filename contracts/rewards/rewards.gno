@@ -222,7 +222,13 @@ func OpenPaid(cur realm, id string, mapID string, minimum int, entry int64) {
  * @param entry The exact price per seat in ugnot.
  */
 func openMatch(a address, id string, mapID string, minimum int, public bool, entry int64) {
-	if !validID(id) || matches[id] != nil || minimum < minPlayers || minimum > maxPlayers {
+	if !validID(id) {
+		panic("invalid match id: expected 12 lowercase letters or digits")
+	}
+	if matches[id] != nil {
+		panic("match id already exists")
+	}
+	if minimum < minPlayers || minimum > maxPlayers {
 		panic("invalid match settings")
 	}
 	if entry < 1 || entry > maxEntry {

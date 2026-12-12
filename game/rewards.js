@@ -480,8 +480,19 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
 
   /** Opens a paid private room on Onyx and returns true once it is confirmed. */
   async function openPaidRoom({ id, map, minimum, entry }) {
-    const confirmed = await transaction('OpenPaid', [id, map, String(minimum), String(entry)], `${entry}ugnot`);
-    return !!confirmed;
+    try {
+      const confirmed = await transaction('OpenPaid', [id, map, String(minimum), String(entry)], `${entry}ugnot`);
+      return !!confirmed;
+    } catch (error) {
+      // Retrying a room that already reached the chain is not a failure: if the
+      // caller already hosts this id, treat it as open and continue.
+      try {
+        const existing = await load(id);
+        const account = window.ArenaWallet.getAddress();
+        if (existing && String(existing.host).toLowerCase() === String(account).toLowerCase() && !existing.closed) return true;
+      } catch (lookup) { /* not on chain: fall through to the original error */ }
+      throw error;
+    }
   }
 
   return {
