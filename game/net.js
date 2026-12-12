@@ -62,6 +62,7 @@
   var reconnectAttempts = 0;
   var pendingJoinFinish = null; // finish() of the in-flight join(), if any
   var roomRejected = false;
+  var lastError = null;
 
   // ---------------------------------------------------------------- helpers
   function getPeerCtor() {
@@ -276,9 +277,13 @@
       if (!hostConn) { done(false); return; }
       if (hostConn.open) { done(true); return; }
       hostConn.on('open', function () { done(true); });
-      hostConn.on('error', function () { done(false); });
+      hostConn.on('error', function (err) {
+        lastError = (err && err.type) ? err.type : 'connection-error';
+        done(false);
+      });
     });
-    peer.on('error', function () {
+    peer.on('error', function (err) {
+      lastError = (err && err.type) ? err.type : 'error';
       done(false);
       maybeReconnect();
     });
@@ -296,6 +301,7 @@
     hostId = makeHostId(roomId);
     joining = true;
     roomRejected = false;
+    lastError = null;
     reconnectAttempts = 0;
 
     // Graceful degradation: no PeerJS -> not connected, resolve(false).
@@ -347,6 +353,7 @@
         wireConnection(conn, pid, false);
       });
       peer.on('error', function (err) {
+        lastError = (err && err.type) ? err.type : 'error';
         if (err && (err.type === 'id-taken' || err.type === 'unavailable-id')) {
           if (mode === 'host') {
             finish(false);
@@ -410,6 +417,7 @@
       connected: connected,
       isHost: isHost,
       roomId: roomId,
+      lastError: lastError,
       id: localId,
       peers: n,
       peerCount: n

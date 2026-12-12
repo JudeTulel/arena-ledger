@@ -2346,7 +2346,16 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   finally { clearTimeout(timeoutId); }
   if (generation !== state.queueGeneration || !state.queueing) return false;
   if (!joined) {
-    cancelQueue('ROOM CONNECTION FAILED', 'Check the code, internet connection, and PeerJS availability, then try again.');
+    const reason = (typeof net.status === 'function' ? net.status().lastError : '') || '';
+    if (reason === 'id-taken' || reason === 'unavailable-id') {
+      cancelQueue('ROOM CODE IN USE', 'That code is still held by another session. Create a fresh room or wait a minute and retry.');
+    } else if (reason === 'peer-unavailable' || reason === 'invalid-id') {
+      cancelQueue('HOST NOT FOUND', 'No host answered that code. Ask the host to keep the room open, then join again.');
+    } else if (reason === 'network' || reason === 'server-error' || reason === 'socket-error' || reason === 'socket-closed') {
+      cancelQueue('SIGNALLING UNAVAILABLE', 'PeerJS could not be reached. Check the connection and try again shortly.');
+    } else {
+      cancelQueue('ROOM CONNECTION FAILED', 'Check the code, internet connection, and PeerJS availability, then try again.');
+    }
     return false;
   }
   const status = typeof net.status === 'function' ? net.status() : {};
@@ -2460,7 +2469,7 @@ async function confirmPaidRoom() {
       return;
     }
     paidRoomStatus('Room is live on Onyx. Opening the lobby…');
-    const joined = await connectToRoom(paidRoom.code, 'host', paidRoom.minimum);
+    const joined = await connectToRoom(paidRoom.code, 'host', paidRoom.minimum, paidRoom.code);
     if (!joined) {
       paidRoomStatus('Room opened on Onyx but the peer connection failed. Retry from ONYX MATCHES.', 'error');
       return;
@@ -2490,8 +2499,14 @@ async function createRoom() {
     paidRoomStatus('Set the entry price, connect Adena, then create the room.');
     return;
   }
-  const code = randomRoomCode();
-  await connectToRoom(code, 'host', minimum);
+  let code = randomRoomCode();
+  if (await connectToRoom(code, 'host', minimum)) return;
+  // A previous session can still hold arena_<code> for a minute; retry once so
+  // hosting does not fail on a freshly generated code for someone else's ghost.
+  if (!state.queueing && !state.roundEnded) {
+    code = randomRoomCode();
+    await connectToRoom(code, 'host', minimum);
+  }
 }
 
 async function joinRoom() {
@@ -3012,7 +3027,13 @@ loadSoldierModel();
 loadWeaponModels();
 vfx.load();
 updateQueueUI(1);
-if (inviteCode) $('queue-detail').textContent = `Invite code ${inviteCode} is ready. Click Join Room to connect.`;
+if (inviteCode) {
+  $('queue-detail').textContent = `Invite code ${inviteCode} accepted — joining the room…`;
+  setTimeout(() => {
+    if (state.queueing || state.started || state.roundEnded) return;
+    joinRoom().catch((error) => console.error('invite join', error));
+  }, 600);
+}
 initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
 
 // Small inspection surface for demos and automated smoke tests.
