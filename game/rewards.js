@@ -495,6 +495,19 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     }
   }
 
+  /** Reads a match without rendering: entry, roster and clock. */
+  async function matchInfo(id) {
+    const info = await load(String(id || '').toLowerCase());
+    return { id: info.id, entry: info.entry, roster: info.roster, starts: info.starts, closed: info.closed, minimum: info.minimum };
+  }
+
+  /** Pays the caller's seat in an existing paid match. */
+  async function joinMatch(id, entry) {
+    const ok = await transaction('JoinMatch', [String(id || '').toLowerCase()], `${Number(entry) || 0}ugnot`);
+    if (!ok) return null;
+    return matchInfo(id);
+  }
+
   async function startRound(id) {
     const ok = await transaction('Start', [String(id || '').toLowerCase()]);
     return !!ok;
@@ -503,6 +516,8 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   return {
     open,
     startRound,
+    matchInfo,
+    joinMatch,
     record,
     openSettlement,
     closeSettlement,

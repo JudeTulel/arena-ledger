@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=6';
+import { createRewards } from './rewards.js?v=7';
 import { MAPS, getMap } from './maps.js?v=2';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -20,6 +20,7 @@ import {
 import { applyTokenDelta, canAutoRespawn, TOKEN_LOSS_PER_DEATH, AUTO_RESPAWN_MINIMUM, tokensNeededToRespawn } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
+const gnotLabel = (ugnot) => (Number(ugnot) / 1e6).toFixed(6);
 const EYE = 1.62;
 const CROUCH_EYE = 1.05;
 const CROUCH_COLLIDER_HEIGHT = 1.2;
@@ -143,6 +144,7 @@ const state = {
   respawnAt: 0,
   world: null,
   matchId: '',
+  paidEntry: 0,
   roomId: 'arena-demo',
   roomCode: '',
   queueType: '',
@@ -2189,19 +2191,91 @@ function updateQueueUI(count) {
 function updateWaitingRoomUI(count = state.roomPlayerCount) {
   const net = window.ArenaNet;
   const isHost = !!(net && typeof net.status === 'function' && net.status().isHost);
+  const paid = state.queueType === 'paid';
   const currentCount = Math.max(1, Number(count) || 1);
-  const ready = canStartMatch(currentCount, state.minPlayers);
+  const ready = paid ? currentCount >= 1 : canStartMatch(currentCount, state.minPlayers);
   state.roomPlayerCount = currentCount;
   $('waiting-room-code').textContent = state.roomCode || '-----';
   $('waiting-room-count').textContent = String(currentCount);
-  $('waiting-room-min').textContent = String(state.minPlayers);
-  $('waiting-room-status').textContent = ready
-    ? (isHost ? 'Minimum reached. You can start now or keep the room open for more players.' : 'Minimum reached. More players can still join while you wait for the host.')
-    : `Player count is below the ${state.minPlayers}-player minimum. Waiting for ${state.minPlayers - currentCount} more.`;
+  $('waiting-room-min').textContent = paid ? 'ANY' : String(state.minPlayers);
+
+  const seated = (account) => !!(rewardRound && account &&
+    rewardRound.roster.map((a) => String(a).toLowerCase()).includes(String(account).toLowerCase()));
+
+  const body = $('waiting-room-table').querySelector('tbody');
+  body.replaceChildren();
+  const players = [{ name: state.callsign, charId: state.charId, you: true, paid: seated(rewardRound?.account) }];
+  for (const player of state.remoteStates) {
+    if (!player || !player.id) continue;
+    players.push({
+      name: String(player.name || 'RIVAL'),
+      charId: player.charId || 'marine',
+      you: false,
+      paid: seated(player.rewardAddress),
+    });
+  }
+  for (const player of players) {
+    const row = body.insertRow();
+    if (player.you) row.className = 'you';
+    row.insertCell().textContent = player.name;
+    row.insertCell().textContent = characterById(player.charId).name;
+    const entry = row.insertCell();
+    if (paid) {
+      entry.textContent = player.paid ? 'PAID' : 'PENDING';
+      entry.className = player.paid ? 'entry-paid' : 'entry-pending';
+    } else {
+      entry.textContent = 'FREE';
+    }
+  }
+
+  const payButton = $('waiting-room-pay-btn');
+  const needsPayment = paid && !seated(rewardRound?.account);
+  payButton.classList.toggle('hidden', !needsPayment);
+  if (needsPayment) {
+    const entry = paid && paidEntryAmount() ? `${gnotLabel(paidEntryAmount())} GNOT` : 'ENTRY';
+    payButton.textContent = `PAY ${entry}`;
+  }
+
+  $('waiting-room-intro').textContent = paid
+    ? 'Paid room — entrants pay their seat here, the host starts when ready.'
+    : 'Share the code — the host starts when ready.';
+  $('waiting-room-status').textContent = paid
+    ? (needsPayment ? 'Approve the entry payment to take your seat.'
+      : (isHost ? 'Seat paid. Start when you are ready.' : 'Seat paid. Waiting for the host to start.'))
+    : (ready ? (isHost ? 'Minimum reached. Start when you are ready.' : 'Minimum reached. Waiting for the host to start.')
+      : `Waiting for ${state.minPlayers - currentCount} more player(s).`);
   $('waiting-room-start-btn').disabled = !isHost || !ready;
   $('waiting-room-start-btn').textContent = isHost
     ? (ready ? 'CONTINUE TO GAME' : 'WAIT FOR PLAYERS')
     : 'WAITING FOR HOST';
+}
+
+function paidEntryAmount() {
+  return rewardRound?.entry || state.paidEntry || 0;
+}
+
+async function payWaitingRoomEntry() {
+  const code = state.roomCode ? state.roomCode.toLowerCase() : '';
+  if (!code) return;
+  const button = $('waiting-room-pay-btn');
+  button.disabled = true;
+  $('waiting-room-status').textContent = 'Approve the entry payment in Adena…';
+  try {
+    const info = await rewards.joinMatch(code, paidEntryAmount());
+    if (!info) {
+      $('waiting-room-status').textContent = 'The entry payment was not confirmed.';
+      return;
+    }
+    const account = window.ArenaWallet.getAddress();
+    rewardRound = { id: code, account, roster: info.roster, entry: info.entry, deaths: 0 };
+    state.paidEntry = info.entry;
+    $('waiting-room-status').textContent = 'Seat paid. Waiting for the host to start.';
+  } catch (error) {
+    $('waiting-room-status').textContent = error.message || String(error);
+  } finally {
+    button.disabled = false;
+    updateWaitingRoomUI();
+  }
 }
 
 function enterWaitingRoom() {
@@ -2215,7 +2289,6 @@ function enterWaitingRoom() {
 }
 
 function refreshQueue() {
-  if (rewardRound) return;
   if (!state.queueing || !state.netReady) return;
   const net = window.ArenaNet;
   const netStatus = net && typeof net.status === 'function' ? net.status() : {};
@@ -2243,7 +2316,8 @@ function refreshQueue() {
     return;
   }
   if (state.queueType === 'public') return;
-  if (count >= state.minPlayers) enterWaitingRoom();
+  // Paid rooms stage as soon as the peer link is up; the host decides when to start.
+  if (state.queueType === 'paid' || count >= state.minPlayers) enterWaitingRoom();
   if (state.waitingRoom) updateWaitingRoomUI(count);
 }
 
@@ -2295,7 +2369,7 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
   const publicQueue = mode === 'auto';
   state.roomCode = publicQueue ? '' : code;
-  state.queueType = publicQueue ? 'public' : 'private';
+  state.queueType = publicQueue ? 'public' : (rewardID ? 'paid' : 'private');
   state.roomId = rewardID ? `arena-rewards-${rewardID}` : publicQueue ? 'arena-ledger-ffa' : `arena-${code.toLowerCase()}`;
   state.minPlayers = mode === 'host' ? minimum : DEFAULT_MIN_PLAYERS;
   state.level = levelForXp(state.xp);
@@ -2454,6 +2528,10 @@ async function confirmPaidRoom() {
       paidRoomStatus('The room payment was not confirmed.', 'error');
       return;
     }
+    const account = window.ArenaWallet.getAddress();
+    const info = await rewards.matchInfo(paidRoom.code).catch(() => null);
+    rewardRound = { id: paidRoom.code, account, roster: info?.roster || [account], entry: paidRoom.entry, deaths: 0 };
+    state.paidEntry = paidRoom.entry;
     const joined = await connectToRoom(paidRoom.code, 'host', paidRoom.minimum, paidRoom.code);
     if (!joined) {
       paidRoomStatus('Room opened on Onyx but the peer connection failed. Retry from ONYX MATCHES.', 'error');
@@ -2497,7 +2575,22 @@ async function joinRoom() {
   if (state.queueing || state.started || state.roundEnded) return;
   const entered = $('room-code-input').value.trim();
   if (/^[a-z0-9]{12}$/i.test(entered)) {
-    rewards.open(entered.toLowerCase());
+    const id = entered.toLowerCase();
+    let info = null;
+    try {
+      info = await rewards.matchInfo(id);
+    } catch (error) {
+      $('queue-status').textContent = 'MATCH NOT FOUND';
+      $('queue-detail').textContent = 'No Onyx match with that code.';
+      return;
+    }
+    if (info.starts || info.closed) {
+      $('queue-status').textContent = 'MATCH ALREADY RUNNING';
+      $('queue-detail').textContent = 'That round has started or finished.';
+      return;
+    }
+    state.paidEntry = info.entry;
+    await connectToRoom(id, 'join', DEFAULT_MIN_PLAYERS, id);
     return;
   }
   const code = normalizeRoomCode(entered);
@@ -2546,7 +2639,7 @@ async function startHostedMatch() {
     return;
   }
   const count = countQueuePlayers(state.remoteStates, myId);
-  if (!canStartMatch(count, state.minPlayers)) {
+  if (state.queueType !== 'paid' && !canStartMatch(count, state.minPlayers)) {
     updateWaitingRoomUI(count);
     return;
   }
@@ -2874,6 +2967,7 @@ $('waiting-room-copy-btn').addEventListener('click', () => { copyRoomInvite().ca
 $('leave-room-btn').addEventListener('click', () => cancelQueue());
 $('waiting-room-leave-btn').addEventListener('click', () => cancelQueue());
 $('waiting-room-start-btn').addEventListener('click', () => { startHostedMatch().catch((error) => console.error('start', error)); });
+$('waiting-room-pay-btn').addEventListener('click', () => { payWaitingRoomEntry().catch((error) => console.error('pay', error)); });
 $('practice-btn').addEventListener('click', startPractice);
 $('realm-open-btn').addEventListener('click', () => $('credits-dialog').showModal());
 $('weapon-details-btn').addEventListener('click', () => $('weapon-details-dialog').showModal());
@@ -2970,7 +3064,8 @@ function frame(now) {
 }
 
 state.roomId = 'arena-demo';
-const inviteCode = normalizeRoomCode(new URLSearchParams(location.search).get('room'));
+const inviteRaw = (new URLSearchParams(location.search).get('room') || '').trim();
+const inviteCode = normalizeRoomCode(inviteRaw) || (/^[a-z0-9]{12}$/i.test(inviteRaw) ? inviteRaw.toLowerCase() : '');
 if (inviteCode) {
   $('room-code-input').value = inviteCode;
 }

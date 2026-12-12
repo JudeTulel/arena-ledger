@@ -184,10 +184,18 @@
       <div class="waiting-room-card">
         <span class="waiting-room-kicker">STAGING AREA · HOST CONTROLLED</span>
         <h1>ROOM <em>READY.</em></h1>
-        <p class="waiting-room-intro">Minimum reached. The match will not start until the host chooses to continue. More players can still join with this code.</p>
+        <p class="waiting-room-intro" id="waiting-room-intro">Share the code — the host starts when ready.</p>
+        <div class="waiting-room-roster">
+          <table id="waiting-room-table">
+            <caption>PLAYERS IN THIS ROOM</caption>
+            <thead><tr><th scope="col">Callsign</th><th scope="col">Class</th><th scope="col">Entry</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
         <div class="waiting-room-invite"><div><small>SHARE THIS ROOM CODE</small><strong id="waiting-room-code">-----</strong></div><button id="waiting-room-copy-btn" type="button">COPY INVITE</button></div>
         <div class="waiting-room-count"><strong id="waiting-room-count">1</strong><span>PLAYERS CONNECTED</span><i>MINIMUM <b id="waiting-room-min">3</b></i></div>
         <p id="waiting-room-status" class="waiting-room-status" aria-live="polite">Waiting for room state…</p>
+        <button id="waiting-room-pay-btn" type="button" class="hidden">PAY ENTRY</button>
         <button id="waiting-room-start-btn" type="button" disabled>CONTINUE TO GAME</button>
         <button id="waiting-room-leave-btn" type="button">LEAVE ROOM</button>
       </div>
@@ -309,6 +317,6 @@
   </div>
 
   <script src="./wallet.js?v=8"></script>
-  <script type="module" src="./game.js?v=48"></script>
+  <script type="module" src="./game.js?v=50"></script>
 </body>
 </html>

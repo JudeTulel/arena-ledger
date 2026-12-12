@@ -640,6 +640,16 @@ button { color: inherit; }
 .waiting-room-count > span { color: #c3cec4; font-size: 8px; font-weight: 800; letter-spacing: 1.7px; }
 .waiting-room-count > i { margin-top: 6px; color: #89978e; font-size: 7px; font-style: normal; letter-spacing: 1.3px; }
 .waiting-room-count > i b { color: #e1e9df; }
+.waiting-room-roster { margin: 14px 0 4px; max-height: 190px; overflow-y: auto; }
+#waiting-room-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+#waiting-room-table caption { padding-bottom: 6px; color: #7f8d92; font-size: 9px; letter-spacing: 1.6px; text-align: left; }
+#waiting-room-table th { padding: 6px 8px; color: #849396; border-bottom: 1px solid rgba(255,255,255,.12); font-size: 9px; letter-spacing: 1.2px; text-align: left; text-transform: uppercase; }
+#waiting-room-table td { padding: 8px; border-bottom: 1px solid rgba(255,255,255,.06); color: #dbe4e6; }
+#waiting-room-table td.entry-paid { color: var(--lime); }
+#waiting-room-table td.entry-pending { color: #b08a4a; }
+#waiting-room-table tr.you td { background: rgba(216,255,68,.07); }
+#waiting-room-pay-btn { width: 100%; margin-bottom: 8px; min-height: 42px; cursor: pointer; border: 1px solid var(--lime); background: var(--lime); color: #18200d; font-size: 10px; font-weight: 800; letter-spacing: 1.1px; }
+#waiting-room-pay-btn:disabled { opacity: .5; cursor: not-allowed; }
 .waiting-room-status { min-height: 18px; margin: 0 0 14px; color: #a9b5ad; font-size: 9px; line-height: 1.5; }
 #waiting-room-start-btn {
   width: 100%;
