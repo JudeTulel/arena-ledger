@@ -1,1 +1,6 @@
 /.env
+
+# local gno dev chain (see dev/README.md)
+/dev/.gnodev.log
+/dev/.gnodev.pid
+__pycache__/
