@@ -2376,8 +2376,6 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
 /* ------------------------- paid private room (Onyx) ----------------------- */
 const paidRoom = { code: '', entry: 0, minimum: 3 };
 
-const gnotLabel = (ugnot) => (ugnot / 1e6).toFixed(6);
-
 function paidRoomEl(id) { return $(id); }
 
 function paidRoomStatus(message, tone = '') {
@@ -2390,20 +2388,11 @@ function paidRoomWalletLabel() {
   const wallet = window.ArenaWallet;
   const connected = !!(wallet && typeof wallet.isConnected === 'function' && wallet.isConnected());
   const button = paidRoomEl('paid-room-wallet-btn');
-  const line = paidRoomEl('paid-room-wallet');
-  if (connected) {
-    const short = typeof wallet.getShortAddress === 'function' ? wallet.getShortAddress() : '';
-    button.textContent = 'WALLET CONNECTED';
-    button.disabled = false;
-    line.textContent = `Connected · ${short} — this wallet funds the room.`;
-    line.classList.add('connected');
-  } else {
-    button.textContent = 'CONNECT WALLET';
-    button.disabled = walletActionBusy;
-    line.textContent = 'Wallet not connected — connect Adena to fund the room.';
-    line.classList.remove('connected');
-  }
-  // Creating a room needs a wallet, the price field and a sanitised minimum.
+  button.textContent = connected
+    ? (typeof wallet.getShortAddress === 'function' ? `ADENA · ${wallet.getShortAddress()}` : 'WALLET CONNECTED')
+    : 'CONNECT WALLET';
+  button.disabled = !connected && walletActionBusy;
+  // Creating a room needs a wallet and a parsable price.
   const price = Number(paidRoomEl('paid-room-price').value.replace(',', '.'));
   paidRoomEl('paid-room-create-btn').disabled = !connected || !Number.isFinite(price) || price <= 0;
 }
@@ -2445,11 +2434,8 @@ async function createPaidRoomDraft() {
   paidRoom.entry = entry;
   paidRoom.minimum = minimum;
   paidRoomEl('paid-room-code').textContent = paidRoom.code;
-  const pool = Math.floor(minimum * entry * 97 / 100);
-  paidRoomEl('paid-room-summary').textContent =
-    `${gnotLabel(entry)} GNOT per seat · ${minimum} wallets · prize pool ${gnotLabel(pool)} GNOT after the 3% room fee. Nobody is charged until you confirm.`;
   paidRoomEl('paid-room-stage').classList.remove('hidden');
-  paidRoomStatus('Room code reserved locally. Confirm to publish it on Onyx.');
+  paidRoomStatus('');
 }
 
 async function confirmPaidRoom() {
@@ -2468,7 +2454,6 @@ async function confirmPaidRoom() {
       paidRoomStatus('The room payment was not confirmed.', 'error');
       return;
     }
-    paidRoomStatus('Room is live on Onyx. Opening the lobby…');
     const joined = await connectToRoom(paidRoom.code, 'host', paidRoom.minimum, paidRoom.code);
     if (!joined) {
       paidRoomStatus('Room opened on Onyx but the peer connection failed. Retry from ONYX MATCHES.', 'error');
@@ -2496,7 +2481,6 @@ async function createRoom() {
   }
   if (monetise) {
     showPaidRoomPanel(true);
-    paidRoomStatus('Set the entry price, connect Adena, then create the room.');
     return;
   }
   let code = randomRoomCode();
