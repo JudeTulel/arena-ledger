@@ -5,6 +5,7 @@ const LEGACY_ENTRY = 2000;
 const PUBLIC_ENTRY = 2_000_000;
 const MAX_ENTRY = 1_000_000_000_000;
 const $ = (id) => document.getElementById(id);
+const el = (id) => document.getElementById(id);
 const validCode = (code) => /^[a-z0-9]{12}$/.test(code);
 const now = () => Math.floor(Date.now() / 1000);
 const formatGnot = (ugnot) => (ugnot / 1e6).toFixed(6);
@@ -114,11 +115,13 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   function render() {
     const selected = input.value.trim().toLowerCase();
     const awaitingOpen = pendingOpen && selected === pendingOpen;
-    $('rewards-host').disabled = $('rewards-public').disabled = !REWARDS_REALM || !!awaitingOpen;
+    if (el('rewards-public')) el('rewards-public').disabled = !REWARDS_REALM || !!awaitingOpen;
     if (!match || selected !== match.id) {
-      for (const id of ['rewards-join', 'rewards-start', 'rewards-play', 'rewards-vote', 'rewards-dispute', 'rewards-expire']) $(id).disabled = true;
-      $('rewards-join').textContent = 'Join match';
-      $('rewards-results').replaceChildren();
+      for (const id of ['rewards-join', 'rewards-play', 'rewards-vote', 'rewards-dispute', 'rewards-expire']) {
+        if (el(id)) el(id).disabled = true;
+      }
+      el('rewards-join').textContent = 'JOIN';
+      el('rewards-results').replaceChildren();
       return;
     }
     const account = window.ArenaWallet.getAddress();
@@ -127,11 +130,9 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     const table = scoreTable();
     const ended = match.starts && time >= match.starts + 60;
     const deadline = match.starts ? match.voteUntil : match.joinUntil;
-    $('rewards-join').textContent = `Join · ${formatGnot(match.entry)} GNOT`;
-    $('rewards-join').disabled = seated || match.closed || !!match.starts || time >= deadline;
-    $('rewards-start').disabled = (!match.publicRoom ? account !== match.host : !seated) || match.closed || !!match.starts ||
-      time >= deadline || match.roster.length < match.minimum;
-    $('rewards-play').disabled = !seated || match.closed || !match.starts || ended;
+    el('rewards-join').textContent = seated ? `SEATED · ${formatGnot(match.entry)} GNOT` : `JOIN · ${formatGnot(match.entry)} GNOT`;
+    el('rewards-join').disabled = seated || match.closed || !!match.starts || time >= deadline;
+    el('rewards-play').disabled = !seated || match.closed || !match.starts || ended;
     const voted = ballot?.id === match.id && ballot.account === account && !!ballot.value;
     const canVote = seated && ended && !match.closed && time < deadline && !voted;
     $('rewards-vote').disabled = !canVote || !table;
@@ -182,8 +183,8 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     });
   }
 
-  async function openMatch(publicRoom) {
-    const existing = publicRoom ? await read('public') : '';
+  async function quickPlay() {
+    const existing = await read('public');
     if (existing) {
       const lobby = await load(existing);
       input.value = existing;
@@ -193,17 +194,11 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       await refresh();
       return;
     }
-    const entry = publicRoom ? PUBLIC_ENTRY : entryPrice($('rewards-price').value);
-    const minimum = publicRoom ? 3 : selectedMinimum();
-    if (!Number.isInteger(minimum) || minimum < 3 || minimum > 10) {
-      throw new Error('Set the private room minimum to a whole number from 3 to 10.');
-    }
+    const entry = PUBLIC_ENTRY;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (value) => value.toString(16).padStart(2, '0')).join('');
-    const args = [id, selectedMap(), String(minimum), publicRoom ? 'true' : String(entry)];
-    const confirmed = await transaction(publicRoom ? 'Open' : 'OpenPaid', args, `${entry}ugnot`);
+    const confirmed = await transaction('Open', [id, selectedMap(), '3', 'true'], `${entry}ugnot`);
     input.value = id;
     if (confirmed) await refresh();
-    else pendingOpen = id;
   }
 
   function record(id, account, kills, deaths) {
@@ -243,15 +238,20 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     const claimable = REWARDS_REALM ? Number(await read('claim/' + account)) : 0;
     status(`Connected · ${account} · Claimable ${(claimable / 1e6).toFixed(6)} GNOT`);
   });
-  bind('rewards-public', () => openMatch(true));
-  bind('rewards-host', () => openMatch(false));
-  bind('rewards-load', refresh);
+  bind('rewards-public', quickPlay);
+  let autoload = null;
+  input.addEventListener('input', () => {
+    render();
+    clearTimeout(autoload);
+    const value = input.value.trim().toLowerCase();
+    if (!validCode(value)) return;
+    autoload = setTimeout(() => { refresh().catch((error) => status(error.message || String(error))); }, 350);
+  });
   bind('rewards-join', async () => {
     const id = code();
     if (match?.id !== id) throw new Error('Open this match to see its entry price.');
     if (await transaction('JoinMatch', [id], `${match.entry}ugnot`)) await refresh();
   });
-  bind('rewards-start', async () => { if (await transaction('Start', [code()])) await refresh(); });
   bind('rewards-play', async () => {
     await load(code());
     const account = await address();
@@ -495,8 +495,14 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     }
   }
 
+  async function startRound(id) {
+    const ok = await transaction('Start', [String(id || '').toLowerCase()]);
+    return !!ok;
+  }
+
   return {
     open,
+    startRound,
     record,
     openSettlement,
     closeSettlement,

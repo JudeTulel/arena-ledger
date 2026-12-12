@@ -224,33 +224,24 @@
   </dialog>
 
   <dialog id="rewards-dialog" aria-labelledby="rewards-title">
-    <h2 id="rewards-title">Onyx matches</h2>
-    <p>Quick Play puts 40% of entry fees into the community pool and can receive boosts. Paid private rooms send 3% to the realm deployer at settlement. Wallet actions may incur an Onyx network fee.</p>
-    <p id="rewards-status" role="status"></p>
+    <h2 id="rewards-title">ONYX</h2>
+    <p id="rewards-status" role="status" aria-live="polite"></p>
     <div class="rewards-actions">
-      <button id="rewards-public" type="button">Quick Play · 2 GNOT</button>
-      <button id="rewards-wallet" type="button">Connect Adena</button>
+      <button id="rewards-wallet" type="button">CONNECT ADENA</button>
+      <button id="rewards-public" type="button">PAID QUICK PLAY · 2 GNOT</button>
     </div>
+    <label for="rewards-id">MATCH CODE</label>
+    <input id="rewards-id" maxlength="12" placeholder="12-character code" autocomplete="off">
     <div class="rewards-actions">
-      <label for="rewards-price">Host entry price (GNOT)
-        <input id="rewards-price" type="text" inputmode="decimal" value="0.002" autocomplete="off" />
-      </label>
-      <button id="rewards-host" type="button">Create paid room</button>
-    </div>
-    <label for="rewards-id">Match code</label>
-    <input id="rewards-id" maxlength="12" autocomplete="off">
-    <div class="rewards-actions">
-      <button id="rewards-load" type="button">Open match</button>
-      <button id="rewards-join" type="button" disabled>Join match</button>
-      <button id="rewards-start" type="button">Start round</button>
-      <button id="rewards-play" type="button">Enter arena</button>
+      <button id="rewards-join" type="button" disabled>JOIN</button>
+      <button id="rewards-play" type="button" disabled>ENTER ARENA</button>
     </div>
     <div id="rewards-results"></div>
     <div class="rewards-actions">
-      <button id="rewards-vote" type="button">Sign to approve result</button>
-      <button id="rewards-dispute" type="button">Dispute result</button>
-      <button id="rewards-expire" type="button">Close expired match</button>
-      <button id="rewards-claim" type="button">Claim GNOT</button>
+      <button id="rewards-vote" type="button" disabled>SIGN RESULT</button>
+      <button id="rewards-dispute" type="button" disabled>DISPUTE</button>
+      <button id="rewards-expire" type="button" disabled>CLOSE EXPIRED</button>
+      <button id="rewards-claim" type="button">CLAIM</button>
     </div>
     <form method="dialog"><button type="submit">Close</button></form>
   </dialog>
@@ -318,6 +309,6 @@
   </div>
 
   <script src="./wallet.js?v=8"></script>
-  <script type="module" src="./game.js?v=47"></script>
+  <script type="module" src="./game.js?v=48"></script>
 </body>
 </html>

@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=5';
+import { createRewards } from './rewards.js?v=6';
 import { MAPS, getMap } from './maps.js?v=2';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -2537,7 +2537,7 @@ async function copyRoomInvite() {
   }
 }
 
-function startHostedMatch() {
+async function startHostedMatch() {
   if (!state.queueing || !state.waitingRoom || state.started || state.roundEnded) return;
   const net = window.ArenaNet;
   const isHost = !!(net && typeof net.status === 'function' && net.status().isHost);
@@ -2549,6 +2549,15 @@ function startHostedMatch() {
   if (!canStartMatch(count, state.minPlayers)) {
     updateWaitingRoomUI(count);
     return;
+  }
+  if (rewardRound) {
+    // Paid rounds need the on-chain clock started before the arena opens.
+    $('waiting-room-status').textContent = 'Starting the round on Onyx…';
+    const started = await rewards.startRound(rewardRound.id).catch(() => false);
+    if (!started) {
+      $('waiting-room-status').textContent = 'The round could not be started on Onyx. Try again.';
+      return;
+    }
   }
   state.roomStarted = true;
   broadcastState(performance.now(), true);
@@ -2864,7 +2873,7 @@ $('copy-room-link-btn').addEventListener('click', () => { copyRoomInvite().catch
 $('waiting-room-copy-btn').addEventListener('click', () => { copyRoomInvite().catch(() => {}); });
 $('leave-room-btn').addEventListener('click', () => cancelQueue());
 $('waiting-room-leave-btn').addEventListener('click', () => cancelQueue());
-$('waiting-room-start-btn').addEventListener('click', startHostedMatch);
+$('waiting-room-start-btn').addEventListener('click', () => { startHostedMatch().catch((error) => console.error('start', error)); });
 $('practice-btn').addEventListener('click', startPractice);
 $('realm-open-btn').addEventListener('click', () => $('credits-dialog').showModal());
 $('weapon-details-btn').addEventListener('click', () => $('weapon-details-dialog').showModal());
