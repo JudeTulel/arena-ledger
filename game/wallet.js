@@ -312,7 +312,7 @@
         throw new Error(configuredNetwork.name + ' realm path has not been verified. Contract writes are disabled until the realm is confirmed on this network.');
       }
       var context = await requireCurrentChain();
-      if (rewardPath && (context.network.chainId !== 'onyx-1' ||
+      if (rewardPath && ((!networkOverridden && context.network.chainId !== 'onyx-1') ||
           !/^gno\.land\/r\/[a-z0-9_]+\/[a-z0-9_]+$/.test(rewardPath))) {
         throw new Error('Invalid Onyx rewards realm configuration.');
       }
