@@ -36,6 +36,22 @@
     }
   };
 
+  // Optional overrides for internal testing against a local node (dev/up.sh):
+  //   <meta name="arena:rpc-url" content="https://<tunnel>/">
+  //   <meta name="arena:chain-id" content="dev">
+  var networkOverridden = false;
+  (function applyNetworkOverrides() {
+    var read = function (name) {
+      var el = document.querySelector('meta[name="' + name + '"]');
+      return el && el.content ? el.content.trim() : '';
+    };
+    var network = NETWORK_CONFIG.networks[NETWORK_CONFIG.current];
+    var rpc = read('arena:rpc-url');
+    var chain = read('arena:chain-id');
+    if (rpc) { network.rpcUrl = rpc.replace(/\/$/, ''); networkOverridden = true; }
+    if (chain) { network.chainId = chain; networkOverridden = true; }
+  }());
+
   var GAS_FEE = '1000000ugnot';
   var GAS_WANTED = 1000000000;
   var MAX_CLAIM_CREDITS = 1000;
@@ -375,7 +391,7 @@
   }
 
   async function readRewardView(realm, view) {
-    if (selectedNetwork().chainId !== 'onyx-1') throw new Error('Select Onyx Testnet.');
+    if (!networkOverridden && selectedNetwork().chainId !== 'onyx-1') throw new Error('Select Onyx Testnet.');
     var result = await rpcJSON('/abci_query', {
       path: '"vm/qrender"',
       data: '0x' + utf8Hex(realm + ':' + view)
