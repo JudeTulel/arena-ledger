@@ -205,6 +205,44 @@ button { color: inherit; }
 #match-end-return-btn { min-height: 42px; padding: 12px 17px; cursor: pointer; color: #18200d; border: 1px solid var(--lime); background: var(--lime); font-size: 10px; font-weight: 800; letter-spacing: 1.1px; }
 #match-end-return-btn:hover { transform: translateY(-1px); filter: brightness(1.06); }
 
+#settlement-overlay { position: fixed; inset: 0; z-index: 9; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(5,8,10,.74); backdrop-filter: blur(3px); }
+.settlement-box { width: min(760px,calc(100vw - 24px)); max-height: calc(100vh - 36px); overflow: auto; padding: 22px 26px 18px; border: 1px solid rgba(216,255,68,.38); border-top: 3px solid var(--lime); background: rgba(10,15,18,.98); box-shadow: 0 22px 70px rgba(0,0,0,.6); }
+.settlement-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
+.settlement-kicker { color: #8b999a; font-size: 9px; font-weight: 700; letter-spacing: 2.2px; }
+.settlement-box h2 { margin: 3px 0 0; color: var(--lime); font: 900 34px/.95 var(--display); letter-spacing: 1.6px; }
+#settlement-meta { margin: 6px 0 0; color: #8e9ca0; font-size: 11px; letter-spacing: .4px; }
+.settlement-clock { min-width: 92px; text-align: right; }
+.settlement-clock span { display: block; color: #7f8d92; font-size: 8px; font-weight: 700; letter-spacing: 1.6px; }
+.settlement-clock strong { display: block; color: var(--lime); font: 900 34px/.95 var(--display); }
+.settlement-progress { height: 3px; margin: 14px 0 16px; background: rgba(255,255,255,.07); overflow: hidden; }
+.settlement-progress i { display: block; height: 100%; width: 100%; background: var(--lime); transform-origin: left center; }
+.settlement-table-wrap { overflow-x: auto; }
+#settlement-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+#settlement-caption { text-align: left; padding-bottom: 8px; color: #7f8d92; font-size: 9px; letter-spacing: 1.4px; text-transform: uppercase; }
+#settlement-table th { padding: 8px 10px; color: #849396; border-bottom: 1px solid rgba(255,255,255,.12); font-size: 9px; font-weight: 700; letter-spacing: 1.2px; text-align: right; text-transform: uppercase; }
+#settlement-table th:first-child { text-align: left; }
+#settlement-table td { padding: 10px; border-bottom: 1px solid rgba(255,255,255,.05); color: #dbe4e6; text-align: right; font-variant-numeric: tabular-nums; }
+#settlement-table td:first-child { text-align: left; }
+#settlement-table tr.you td { background: rgba(216,255,68,.07); }
+#settlement-table td .callsign { display: block; color: #eef4f5; font-weight: 700; letter-spacing: .4px; }
+#settlement-table td .wallet { display: block; margin-top: 2px; color: #6f7d81; font-size: 9px; letter-spacing: .3px; }
+#settlement-table td.payout { color: var(--lime); font-weight: 700; }
+.sig { display: inline-block; padding: 3px 7px; border: 1px solid rgba(255,255,255,.16); font-size: 9px; font-weight: 700; letter-spacing: 1px; }
+.sig.signed { color: #0f1a06; border-color: var(--lime); background: var(--lime); }
+.sig.disputed { color: #ffd6d9; border-color: rgba(255,88,102,.6); background: rgba(255,88,102,.16); }
+.sig.waiting { color: #8fa0a5; }
+.settlement-status { min-height: 18px; margin: 12px 0 4px; color: #a8b6b9; font-size: 11px; letter-spacing: .3px; }
+.settlement-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.settlement-actions button { min-height: 38px; padding: 0 16px; cursor: pointer; border: 1px solid var(--lime); background: var(--lime); color: #18200d; font-size: 10px; font-weight: 800; letter-spacing: 1px; }
+.settlement-actions button.ghost { border-color: rgba(255,255,255,.18); background: transparent; color: #c3d0d3; }
+.settlement-actions button:disabled { opacity: .45; cursor: not-allowed; }
+.settlement-note { margin: 12px 0 0; color: #6d7b7f; font-size: 9px; letter-spacing: .3px; }
+@media (max-width: 640px) {
+  .settlement-box { padding: 16px; }
+  .settlement-box h2 { font-size: 26px; }
+  #settlement-table th:nth-child(3), #settlement-table td:nth-child(3) { display: none; }
+}
+
 @keyframes pulse { from { opacity: .45; } to { opacity: 1; } }
 @keyframes feedIn { from { opacity: 0; transform: translateX(9px); } to { opacity: 1; transform: translateX(0); } }
 

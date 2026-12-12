@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=3';
+import { createRewards } from './rewards.js?v=4';
 import { MAPS, getMap } from './maps.js?v=2';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -1618,14 +1618,20 @@ function endMatch(now = performance.now()) {
   $('respawn-overlay').classList.add('hidden');
   $('resume-overlay').classList.add('hidden');
   $('match-end-kills').textContent = String(state.kills);
-  $('match-end-overlay').classList.remove('hidden');
 
-  $('match-end-rewards-btn').classList.toggle('hidden', !rewardRound);
   if (rewardRound) {
+    // Paid rounds settle straight after the round, not through the lobby dialog.
     rewards.record(rewardRound.id, rewardRound.account, state.kills, rewardRound.deaths);
+    rewards.rememberCallsign(rewardRound.account, state.callsign);
     broadcastState(now, true);
+    $('match-end-overlay').classList.add('hidden');
+    rewards.openSettlement(rewardRound.id, { seconds: 28, onDone: () => returnToLobby() })
+      .catch((error) => console.error('settlement', error));
     return;
   }
+
+  $('match-end-overlay').classList.remove('hidden');
+  $('match-end-rewards-btn').classList.toggle('hidden', !rewardRound);
   if (state.netReady) {
     broadcastState(now, true);
     clearNetworkListeners();
@@ -1889,6 +1895,7 @@ function syncRemotes(dt, now) {
   for (const s of state.remoteStates) {
     if (!s || !s.id || s.id === myId) continue;
     seen.add(s.id);
+    if (s.rewardAddress) rewards.rememberCallsign(s.rewardAddress, s.callsign || s.name);
     if (!s.inMatch || s.queueing) {
       const waiting = state.remotes.get(s.id);
       if (waiting) { waiting.inMatch = false; waiting.group.visible = false; }
@@ -2116,6 +2123,7 @@ function broadcastState(now, force = false) {
       shotSeq: state.shotSeq, hitSeq: state.hitSeq,
       rewardID: rewardRound?.id,
       rewardAddress: rewardRound?.account,
+      callsign: state.callsign,
       rewardKills: rewardRound && state.roundEnded ? state.kills : undefined,
       rewardDeaths: rewardRound && state.roundEnded ? rewardRound.deaths : undefined,
       reloading: state.reloading > 0, crouching: state.crouching
@@ -2882,5 +2890,5 @@ if (inviteCode) $('queue-detail').textContent = `Invite code ${inviteCode} is re
 initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode, vfx };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode, vfx, rewards };
 requestAnimationFrame(frame);

@@ -538,6 +538,14 @@ func Render(path string) string {
 		return strconv.FormatInt(Claimable(address(strings.TrimPrefix(path, "claim/"))), 10)
 	}
 	parts := strings.Split(path, "/")
+	if len(parts) == 2 && parts[0] == "signers" && matches[parts[1]] != nil {
+		m := matches[parts[1]]
+		out := make([]string, len(m.roster))
+		for i, a := range m.roster {
+			out[i] = a.String() + "=" + m.votes[a]
+		}
+		return strings.Join(out, ";")
+	}
 	if len(parts) == 3 && parts[0] == "ballot" && matches[parts[1]] != nil {
 		return matches[parts[1]].votes[address(parts[2])]
 	}

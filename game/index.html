@@ -254,6 +254,40 @@
   </div>
 </div>
 
+  <div id="settlement-overlay" class="hidden">
+    <section class="settlement-box" role="dialog" aria-modal="true" aria-labelledby="settlement-title">
+      <header class="settlement-head">
+        <div>
+          <span class="settlement-kicker">ONYX SETTLEMENT</span>
+          <h2 id="settlement-title">MATCH RESULT</h2>
+          <p id="settlement-meta">Match ----- · pool 0.000000 GNOT</p>
+        </div>
+        <div class="settlement-clock">
+          <span>CLOSING IN</span>
+          <strong id="settlement-countdown">28</strong>
+        </div>
+      </header>
+      <div class="settlement-progress" aria-hidden="true"><i id="settlement-progress"></i></div>
+      <div class="settlement-table-wrap">
+        <table id="settlement-table">
+          <caption id="settlement-caption">Scores and payouts for this round</caption>
+          <thead>
+            <tr><th scope="col">Operator</th><th scope="col">Kills</th><th scope="col">Deaths</th><th scope="col">K/D</th><th scope="col">Payout</th><th scope="col">Signature</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="settlement-status" class="settlement-status" role="status" aria-live="polite"></p>
+      <div class="settlement-actions">
+        <button id="settlement-approve" type="button">Approve result</button>
+        <button id="settlement-dispute" type="button" class="ghost">Dispute</button>
+        <button id="settlement-claim" type="button" class="ghost hidden">Claim GNOT</button>
+        <button id="settlement-lobby" type="button" class="ghost">Return to lobby</button>
+      </div>
+      <p class="settlement-note">Signatures are recorded on Onyx. Prizes stay claimable from the Onyx panel after this window closes.</p>
+    </section>
+  </div>
+
   <div id="match-end-overlay" class="hidden">
     <section class="match-end-box" role="dialog" aria-modal="true" aria-labelledby="match-end-title">
       <span class="match-end-kicker">ROUND COMPLETE</span>
@@ -266,6 +300,6 @@
   </div>
 
   <script src="./wallet.js?v=6"></script>
-  <script type="module" src="./game.js?v=42"></script>
+  <script type="module" src="./game.js?v=43"></script>
 </body>
 </html>

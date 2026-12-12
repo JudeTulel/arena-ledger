@@ -280,5 +280,203 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     await transaction('ClaimRewards');
   });
 
-  return { open, record };
+  /* ----------------------------- settlement view --------------------------- */
+
+  const callsigns = new Map();
+  const settlement = { timer: null, ticker: null, deadline: 0, id: '', onDone: null, busy: false };
+
+  function settlementEl(id) { return document.getElementById(id); }
+
+  function rememberCallsign(account, name) {
+    const key = String(account || '').toLowerCase();
+    const label = String(name || '').trim();
+    if (!key || !label) return;
+    callsigns.set(key, label.slice(0, 18));
+  }
+
+  function shortAddress(account) {
+    const value = String(account || '');
+    return value.length > 12 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
+  }
+
+  function prizeSplit(pool) {
+    const second = Math.floor(pool * 30 / 100);
+    const third = Math.floor(pool * 10 / 100);
+    return [pool - second - third, second, third];
+  }
+
+  function settlementRows(list, table, ballots, account) {
+    const scores = new Map();
+    if (table) {
+      table.split(',').forEach((row, index) => {
+        const [kills, deaths] = row.split(':').map(Number);
+        if (list.roster[index]) scores.set(list.roster[index], { kills, deaths });
+      });
+    }
+    const pool = (list.prizePool || 0) + (list.boost || 0);
+    const payouts = prizeSplit(pool);
+    const ranked = list.roster.map((wallet, index) => {
+      const score = scores.get(wallet) || { kills: 0, deaths: 0 };
+      return { wallet, index, kills: score.kills, deaths: score.deaths };
+    }).sort((a, b) => b.kills - a.kills || a.index - b.index);
+    const me = String(account || '').toLowerCase();
+    return {
+      pool,
+      rows: ranked.map((entry, rank) => ({
+        ...entry,
+        rank,
+        payout: payouts[rank] || 0,
+        signature: ballots.get(String(entry.wallet).toLowerCase()) || '',
+        you: String(entry.wallet).toLowerCase() === me,
+        callsign: callsigns.get(String(entry.wallet).toLowerCase()) || '',
+      })),
+    };
+  }
+
+  function closeSettlement(returnToLobby = false) {
+    clearTimeout(settlement.timer);
+    clearInterval(settlement.ticker);
+    settlement.timer = null;
+    settlement.ticker = null;
+    settlementEl('settlement-overlay').classList.add('hidden');
+    settlement.id = '';
+    const done = settlement.onDone;
+    settlement.onDone = null;
+    if (returnToLobby && done) done();
+  }
+
+  function drawSettlement(list, ballots, account) {
+    const { rows, pool } = settlementRows(list, scoreTable() || localTable(), ballots, account);
+    const body = settlementEl('settlement-table').querySelector('tbody');
+    body.replaceChildren();
+    let signed = 0;
+    let disputed = 0;
+    const waiting = [];
+    rows.forEach((row) => {
+      const tr = body.insertRow();
+      if (row.you) tr.className = 'you';
+      const who = tr.insertCell();
+      const name = document.createElement('span');
+      name.className = 'callsign';
+      name.textContent = row.callsign || shortAddress(row.wallet);
+      const wallet = document.createElement('span');
+      wallet.className = 'wallet';
+      wallet.textContent = shortAddress(row.wallet);
+      who.append(name, wallet);
+      tr.insertCell().textContent = row.kills;
+      tr.insertCell().textContent = row.deaths;
+      tr.insertCell().textContent = (row.kills / Math.max(1, row.deaths)).toFixed(2);
+      const pay = tr.insertCell();
+      pay.className = 'payout';
+      pay.textContent = formatGnot(row.payout);
+      const sig = tr.insertCell();
+      const chip = document.createElement('span');
+      const state = row.signature === 'disputed' ? 'disputed' : row.signature ? 'signed' : 'waiting';
+      chip.className = `sig ${state}`;
+      chip.textContent = state === 'signed' ? 'SIGNED' : state === 'disputed' ? 'DISPUTED' : 'WAITING';
+      sig.append(chip);
+      if (state === 'signed') signed += 1;
+      else if (state === 'disputed') disputed += 1;
+      else waiting.push(row.callsign || shortAddress(row.wallet));
+    });
+    const needed = Math.floor(rows.length / 2) + 1;
+    settlementEl('settlement-meta').textContent =
+      `Match ${list.id} · ${formatGnot(pool)} GNOT pool · ${formatGnot(list.entry)} GNOT entry`;
+    const waitLabel = waiting.length ? ` · waiting on ${waiting.slice(0, 3).join(', ')}${waiting.length > 3 ? '…' : ''}` : '';
+    settlementEl('settlement-status').textContent = list.closed
+      ? (list.result ? 'Result settled on Onyx. Winners can claim.' : 'Match expired. Entrants can claim refunds.')
+      : `${signed} of ${needed} signatures${disputed ? ` · ${disputed} disputed` : ''}${waitLabel}`;
+    const mine = ballots.get(String(account || '').toLowerCase()) || '';
+    const approve = settlementEl('settlement-approve');
+    approve.disabled = list.closed || !!mine || !scoreTable();
+    approve.textContent = mine === 'disputed' ? 'You disputed' : mine ? 'Signed ✓' : 'Approve result';
+    settlementEl('settlement-dispute').disabled = list.closed || !!mine;
+    settlementEl('settlement-claim').classList.toggle('hidden', !list.closed);
+    renderTable(scoreTable() || localTable());
+  }
+
+  async function readBallots(id) {
+    const ballots = new Map();
+    try {
+      const raw = await read('signers/' + id);
+      if (raw) {
+        for (const entry of raw.split(';')) {
+          const cut = entry.lastIndexOf('=');
+          if (cut > 0) ballots.set(entry.slice(0, cut).toLowerCase(), entry.slice(cut + 1));
+        }
+        return ballots;
+      }
+    } catch (error) { /* realm without the signers view */ }
+    for (const wallet of (match?.roster || [])) {
+      try { ballots.set(String(wallet).toLowerCase(), await read(`ballot/${id}/${wallet}`)); }
+      catch (error) { /* skip this wallet */ }
+    }
+    return ballots;
+  }
+
+  async function refreshSettlement() {
+    if (!settlement.id || settlement.busy) return;
+    settlement.busy = true;
+    try {
+      const list = await load(settlement.id);
+      const account = window.ArenaWallet.getAddress();
+      if (account) rememberCallsign(account, window.ArenaGame?.state?.callsign);
+      drawSettlement(list, await readBallots(settlement.id), account);
+    } catch (error) {
+      settlementEl('settlement-status').textContent = error.message || String(error);
+    } finally {
+      settlement.busy = false;
+    }
+  }
+
+  function startSettlementClock(seconds) {
+    settlement.deadline = Date.now() + seconds * 1000;
+    const label = settlementEl('settlement-countdown');
+    const bar = settlementEl('settlement-progress');
+    clearInterval(settlement.ticker);
+    const tick = () => {
+      const left = Math.max(0, settlement.deadline - Date.now());
+      label.textContent = String(Math.ceil(left / 1000));
+      bar.style.transform = `scaleX(${(left / (seconds * 1000)).toFixed(3)})`;
+      if (left <= 0) closeSettlement(true);
+    };
+    tick();
+    settlement.ticker = setInterval(tick, 200);
+  }
+
+  async function openSettlement(id, options = {}) {
+    if (!REWARDS_REALM) return false;
+    settlement.id = String(id || '').toLowerCase();
+    settlement.onDone = options.onDone || null;
+    settlementEl('settlement-overlay').classList.remove('hidden');
+    settlementEl('settlement-status').textContent = 'Loading match result…';
+    startSettlementClock(options.seconds || 28);
+    await refreshSettlement();
+    clearInterval(settlement.timer);
+    settlement.timer = setInterval(() => refreshSettlement(), 2000);
+    return true;
+  }
+
+  (function bindSettlement() {
+    const run = (button, action) => {
+      settlementEl(button).addEventListener('click', async () => {
+        try { await action(); await refreshSettlement(); }
+        catch (error) { settlementEl('settlement-status').textContent = error.message || String(error); }
+      });
+    };
+    run('settlement-approve', async () => {
+      const approved = scoreTable() || localTable();
+      if (!approved) throw new Error('No complete result table to approve yet.');
+      await transaction('Vote', [settlement.id, approved]);
+    });
+    run('settlement-dispute', async () => { await transaction('Dispute', [settlement.id]); });
+    run('settlement-claim', async () => {
+      const account = await address();
+      if (Number(await read('claim/' + account)) <= 0) throw new Error('Nothing to claim for this wallet.');
+      await transaction('ClaimRewards');
+    });
+    settlementEl('settlement-lobby').addEventListener('click', () => closeSettlement(true));
+  }());
+
+  return { open, record, openSettlement, closeSettlement, rememberCallsign };
 }
