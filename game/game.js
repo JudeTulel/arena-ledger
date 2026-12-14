@@ -2645,13 +2645,30 @@ async function joinRoom() {
       $('queue-detail').textContent = 'No Onyx match with that code.';
       return;
     }
-    if (info.starts || info.closed) {
-      $('queue-status').textContent = 'MATCH ALREADY RUNNING';
-      $('queue-detail').textContent = 'That round has started or finished.';
+    if (info.closed || (info.starts && Number(info.starts) + 120 < Math.floor(Date.now() / 1000))) {
+      $('queue-status').textContent = 'MATCH ALREADY OVER';
+      $('queue-detail').textContent = 'That round has finished — open ONYX MATCHES to settle or claim.';
+      return;
+    }
+    if (info.starts) {
+      $('queue-status').textContent = 'ROUND IN PROGRESS';
+      $('queue-detail').textContent = 'Rejoin from ONYX MATCHES with ENTER ARENA if you hold a seat.';
       return;
     }
     state.paidEntry = info.entry;
-    await connectToRoom(id, 'join', DEFAULT_MIN_PLAYERS, id);
+    // A refresh loses the peer role, so re-derive it from the chain: the host
+    // wallet resumes as host, a paid seat resumes as a seated guest.
+    const wallet = String(window.ArenaWallet?.getAddress?.() || '').toLowerCase();
+    const host = String(info.host || '').toLowerCase();
+    const isHostReturning = !!wallet && wallet === host;
+    const seated = wallet && info.roster.some((a) => String(a).toLowerCase() === wallet);
+    const mode = isHostReturning ? 'host' : 'join';
+    const minimum = isHostReturning ? (info.minimum || DEFAULT_MIN_PLAYERS) : DEFAULT_MIN_PLAYERS;
+    await connectToRoom(id, mode, minimum, id);
+    if (seated || isHostReturning) {
+      rewardRound = { id, account: wallet, roster: info.roster, entry: info.entry, deaths: 0 };
+      state.paidRoster = info.roster;
+    }
     return;
   }
   const code = normalizeRoomCode(entered);
