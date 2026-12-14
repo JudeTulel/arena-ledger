@@ -145,6 +145,9 @@ const state = {
   world: null,
   matchId: '',
   paidEntry: 0,
+  paidRoster: [],
+  roomNotice: '',
+  roomNoticeUntil: 0,
   roomId: 'arena-demo',
   roomCode: '',
   queueType: '',
@@ -2199,8 +2202,13 @@ function updateWaitingRoomUI(count = state.roomPlayerCount) {
   $('waiting-room-count').textContent = String(currentCount);
   $('waiting-room-min').textContent = paid ? 'ANY' : String(state.minPlayers);
 
-  const seated = (account) => !!(rewardRound && account &&
-    rewardRound.roster.map((a) => String(a).toLowerCase()).includes(String(account).toLowerCase()));
+  const onChain = state.paidRoster.map((a) => String(a).toLowerCase());
+  const seated = (account) => {
+    if (!account) return false;
+    const key = String(account).toLowerCase();
+    if (onChain.length) return onChain.includes(key);
+    return !!(rewardRound && rewardRound.roster.map((a) => String(a).toLowerCase()).includes(key));
+  };
 
   const body = $('waiting-room-table').querySelector('tbody');
   body.replaceChildren();
@@ -2233,13 +2241,15 @@ function updateWaitingRoomUI(count = state.roomPlayerCount) {
   payButton.classList.toggle('hidden', !needsPayment);
   if (needsPayment) {
     const entry = paid && paidEntryAmount() ? `${gnotLabel(paidEntryAmount())} GNOT` : 'ENTRY';
-    payButton.textContent = `PAY ${entry}`;
+    const linked = !!(window.ArenaWallet && window.ArenaWallet.isConnected && window.ArenaWallet.isConnected());
+    payButton.textContent = linked ? `PAY ${entry}` : `CONNECT ADENA · PAY ${entry}`;
   }
 
   $('waiting-room-intro').textContent = paid
     ? 'Paid room — entrants pay their seat here, the host starts when ready.'
     : 'Share the code — the host starts when ready.';
-  $('waiting-room-status').textContent = paid
+  const pinned = Date.now() < (state.roomNoticeUntil || 0);
+  if (!pinned) $('waiting-room-status').textContent = paid
     ? (needsPayment ? 'Approve the entry payment to take your seat.'
       : (isHost ? 'Seat paid. Start when you are ready.' : 'Seat paid. Waiting for the host to start.'))
     : (ready ? (isHost ? 'Minimum reached. Start when you are ready.' : 'Minimum reached. Waiting for the host to start.')
@@ -2250,6 +2260,12 @@ function updateWaitingRoomUI(count = state.roomPlayerCount) {
     : 'WAITING FOR HOST';
 }
 
+function notice(text, ms = 6000) {
+  state.roomNotice = text;
+  state.roomNoticeUntil = Date.now() + ms;
+  $('waiting-room-status').textContent = text;
+}
+
 function paidEntryAmount() {
   return rewardRound?.entry || state.paidEntry || 0;
 }
@@ -2258,20 +2274,33 @@ async function payWaitingRoomEntry() {
   const code = state.roomCode ? state.roomCode.toLowerCase() : '';
   if (!code) return;
   const button = $('waiting-room-pay-btn');
+  const wallet = window.ArenaWallet;
   button.disabled = true;
-  $('waiting-room-status').textContent = 'Approve the entry payment in Adena…';
+  if (wallet && typeof wallet.isConnected === 'function' && !wallet.isConnected()) {
+    notice('Approve the Adena connection, then the payment…', 30000);
+    try {
+      const linked = await wallet.connect();
+      if (linked && linked.ok === false) throw new Error(linked.error || 'Adena did not connect.');
+    } catch (error) {
+      notice(error.message || String(error), 10000);
+      button.disabled = false;
+      return;
+    }
+  }
+  notice('Approve the entry payment in Adena…', 30000);
   try {
     const info = await rewards.joinMatch(code, paidEntryAmount());
     if (!info) {
-      $('waiting-room-status').textContent = 'The entry payment was not confirmed.';
+      notice('The entry payment was not confirmed.', 8000);
       return;
     }
     const account = window.ArenaWallet.getAddress();
     rewardRound = { id: code, account, roster: info.roster, entry: info.entry, deaths: 0 };
     state.paidEntry = info.entry;
-    $('waiting-room-status').textContent = 'Seat paid. Waiting for the host to start.';
+    state.paidRoster = info.roster;
+    notice('Seat paid. Waiting for the host to start.', 6000);
   } catch (error) {
-    $('waiting-room-status').textContent = error.message || String(error);
+    notice(error.message || String(error), 10000);
   } finally {
     button.disabled = false;
     updateWaitingRoomUI();
@@ -2284,8 +2313,36 @@ function enterWaitingRoom() {
     state.waitingRoom = true;
     $('lobby-shell').classList.add('hidden');
     $('waiting-room-screen').classList.remove('hidden');
+    startRosterPolling();
   }
   updateWaitingRoomUI(state.roomPlayerCount);
+}
+
+function startRosterPolling() {
+  stopRosterPolling();
+  if (state.queueType !== 'paid' || !state.roomCode) return;
+  const tick = async () => {
+    if (!state.waitingRoom || state.queueType !== 'paid' || !state.roomCode) return stopRosterPolling();
+    try {
+      const info = await rewards.matchInfo(state.roomCode);
+      const roster = Array.isArray(info?.roster) ? info.roster : [];
+      if (roster.join(',') !== state.paidRoster.join(',')) {
+        state.paidRoster = roster;
+        updateWaitingRoomUI();
+      }
+      if (info && info.starts) {
+        // Host started the round: the queue handler takes over.
+        stopRosterPolling();
+      }
+    } catch (error) { /* keep the last known roster */ }
+  };
+  state.rosterTimer = setInterval(tick, 5000);
+  tick();
+}
+
+function stopRosterPolling() {
+  if (state.rosterTimer) clearInterval(state.rosterTimer);
+  state.rosterTimer = null;
 }
 
 function refreshQueue() {
