@@ -16,7 +16,7 @@ const (
 	maxEntry     int64 = 1000000000000
 	minPlayers         = 3
 	maxPlayers         = 10
-	lobbySeconds int64 = 600
+	lobbySeconds int64 = 1800
 	roundSeconds int64 = 60
 	voteSeconds  int64 = 600
 )

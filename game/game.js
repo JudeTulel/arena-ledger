@@ -2300,7 +2300,10 @@ async function payWaitingRoomEntry() {
     state.paidRoster = info.roster;
     notice('Seat paid. Waiting for the host to start.', 6000);
   } catch (error) {
-    notice(error.message || String(error), 10000);
+    const message = String(error.message || error);
+    notice(/registration closed/i.test(message)
+      ? 'This room\'s join window has closed — the host needs to open a new one.'
+      : message, 12000);
   } finally {
     button.disabled = false;
     updateWaitingRoomUI();
@@ -2336,7 +2339,7 @@ function startRosterPolling() {
       }
     } catch (error) { /* keep the last known roster */ }
   };
-  state.rosterTimer = setInterval(tick, 5000);
+  state.rosterTimer = setInterval(tick, 2000);
   tick();
 }
 
@@ -2455,6 +2458,7 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
         }
       }
       refreshQueue();
+      if (state.waitingRoom) updateWaitingRoomUI();
     }) : null;
   state.netUnsubHit = typeof net.onHit === 'function' ? net.onHit(handleIncomingHit) : null;
   state.netUnsubRoomStatus = typeof net.onRoomStatus === 'function'
