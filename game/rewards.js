@@ -61,7 +61,19 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     const result = await window.ArenaWallet.callRealm(name, args, payment, REWARDS_REALM);
     if (!result.ok) throw new Error(result.error);
     status(result.message);
-    return result.confirmed;
+    return result;
+  }
+
+  /** Waits for a chain write to become visible, since Adena may only broadcast. */
+  async function awaitChain(check, tries = 8, delay = 1200) {
+    for (let attempt = 0; attempt < tries; attempt++) {
+      try {
+        const value = await check();
+        if (value) return value;
+      } catch (error) { /* not visible yet */ }
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+    return null;
   }
 
   async function load(id) {
@@ -189,16 +201,16 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       const lobby = await load(existing);
       input.value = existing;
       if (lobby.entry === PUBLIC_ENTRY && !lobby.roster.includes(await address())) {
-        if (!(await transaction('JoinMatch', [existing], `${lobby.entry}ugnot`))) return;
+        if (!(await transaction('JoinMatch', [existing], `${lobby.entry}ugnot`)).confirmed) return;
       }
       await refresh();
       return;
     }
     const entry = PUBLIC_ENTRY;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(6)), (value) => value.toString(16).padStart(2, '0')).join('');
-    const confirmed = await transaction('Open', [id, selectedMap(), '3', 'true'], `${entry}ugnot`);
+    await transaction('Open', [id, selectedMap(), '3', 'true'], `${entry}ugnot`);
     input.value = id;
-    if (confirmed) await refresh();
+    await refresh();
   }
 
   function record(id, account, kills, deaths) {
@@ -250,7 +262,8 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   bind('rewards-join', async () => {
     const id = code();
     if (match?.id !== id) throw new Error('Open this match to see its entry price.');
-    if (await transaction('JoinMatch', [id], `${match.entry}ugnot`)) await refresh();
+    await transaction('JoinMatch', [id], `${match.entry}ugnot`);
+    await refresh();
   });
   bind('rewards-play', async () => {
     await load(code());
@@ -270,10 +283,10 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     if (observed && observed !== approved) {
       throw new Error('This proposal differs from the table observed in your room. Do not approve it.');
     }
-    if (await transaction('Vote', [id, approved])) await refresh();
+    if ((await transaction('Vote', [id, approved])).confirmed) await refresh();
   });
-  bind('rewards-dispute', async () => { if (await transaction('Dispute', [code()])) await refresh(); });
-  bind('rewards-expire', async () => { if (await transaction('Expire', [code()])) await refresh(); });
+  bind('rewards-dispute', async () => { if ((await transaction('Dispute', [code()])).confirmed) await refresh(); });
+  bind('rewards-expire', async () => { if ((await transaction('Expire', [code()])).confirmed) await refresh(); });
   bind('rewards-claim', async () => {
     const account = await address();
     if (Number(await read('claim/' + account)) <= 0) throw new Error('This wallet has no prize or refund available.');
@@ -481,8 +494,16 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   /** Opens a paid private room on Onyx and returns true once it is confirmed. */
   async function openPaidRoom({ id, map, minimum, entry }) {
     try {
-      const confirmed = await transaction('OpenPaid', [id, map, String(minimum), String(entry)], `${entry}ugnot`);
-      return !!confirmed;
+      const account = await address();
+      const result = await transaction('OpenPaid', [id, map, String(minimum), String(entry)], `${entry}ugnot`);
+      if (result.confirmed) return true;
+      // Broadcast without a receipt is normal for Adena; wait for the match.
+      const live = await awaitChain(async () => {
+        const info = await load(id);
+        return String(info.host).toLowerCase() === String(account).toLowerCase() && !info.closed ? info : null;
+      });
+      if (live) return true;
+      throw new Error('OpenPaid submitted but the room is not visible yet. Open it from ONYX MATCHES in a moment.');
     } catch (error) {
       // Retrying a room that already reached the chain is not a failure: if the
       // caller already hosts this id, treat it as open and continue.
@@ -498,19 +519,28 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   /** Reads a match without rendering: entry, roster and clock. */
   async function matchInfo(id) {
     const info = await load(String(id || '').toLowerCase());
-    return { id: info.id, entry: info.entry, roster: info.roster, starts: info.starts, closed: info.closed, minimum: info.minimum };
+    return { id: info.id, host: info.host || info.roster[0], entry: info.entry, roster: info.roster, starts: info.starts, closed: info.closed, minimum: info.minimum };
   }
 
   /** Pays the caller's seat in an existing paid match. */
   async function joinMatch(id, entry) {
-    const ok = await transaction('JoinMatch', [String(id || '').toLowerCase()], `${Number(entry) || 0}ugnot`);
-    if (!ok) return null;
-    return matchInfo(id);
+    const account = await address();
+    const key = String(id || '').toLowerCase();
+    const result = await transaction('JoinMatch', [key], `${Number(entry) || 0}ugnot`);
+    if (result.confirmed) return matchInfo(key);
+    const seated = await awaitChain(async () => {
+      const info = await load(key);
+      return info.roster.some((wallet) => String(wallet).toLowerCase() === String(account).toLowerCase()) ? info : null;
+    });
+    return seated ? matchInfo(key) : null;
   }
 
   async function startRound(id) {
-    const ok = await transaction('Start', [String(id || '').toLowerCase()]);
-    return !!ok;
+    const result = await transaction('Start', [String(id || '').toLowerCase()]);
+    return !!result.confirmed || !!(await awaitChain(async () => {
+      const info = await load(String(id || '').toLowerCase());
+      return info.starts ? info : null;
+    }, 6));
   }
 
   return {
