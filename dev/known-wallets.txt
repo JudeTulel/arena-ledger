@@ -1,0 +1,9 @@
+# Wallets that have taken part in Arena Ledger matches on the local devnet.
+# Run `dev/fund.sh --known` after every gnodev restart to restore their balance.
+#
+# Adena "Account 1" — host of 5z9d9hj0kgf6, created the paid-room flow
+g15kxg0rv5nf5hvjf5myc4cm2pm9c5tdzgkcum76
+# Adena second account — host of q7racpkhqk32
+g1gz7u83fgj8ej0takgx77z239k4pmy53aef2j8f
+# Entrant in 5z9d9hj0kgf6
+g1hdckaleua3af09dpphx75ajdzc6sghr5r0jj82
