@@ -2706,6 +2706,13 @@ async function startHostedMatch() {
   }
   if (state.queueType === 'paid') {
     // Paid rounds need the on-chain clock started before the arena opens.
+    const walletAddress = String(window.ArenaWallet?.getAddress?.() || '').toLowerCase();
+    const hostAddress = String(state.paidRoster[0] || '').toLowerCase();
+    if (hostAddress && walletAddress && walletAddress !== hostAddress) {
+      const short = (value) => `${value.slice(0, 6)}…${value.slice(-4)}`;
+      notice(`Only the host wallet ${short(hostAddress)} can start this round — Adena is on ${short(walletAddress)}. Switch accounts and press again.`, 15000);
+      return;
+    }
     notice('Sign the round start in Adena — entrants are then locked in.', 30000);
     const id = rewardRound?.id || state.roomCode;
     const started = await rewards.startRound(id).catch((error) => {
