@@ -661,7 +661,6 @@ function attachSoldierModel(entity) {
     if (!obj.isMesh) return;
     obj.userData.sharedGeometry = true;
     obj.material = obj.material.clone();
-    if (entity.charId === 'scout' && obj.material.color) obj.material.color.multiply(new THREE.Color(entity.tint));
     obj.userData.entity = entity;
   });
   const sourceBounds = bundle.sourceBounds;
