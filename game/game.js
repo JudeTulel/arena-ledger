@@ -2256,7 +2256,7 @@ function updateWaitingRoomUI(count = state.roomPlayerCount) {
       : `Waiting for ${state.minPlayers - currentCount} more player(s).`);
   $('waiting-room-start-btn').disabled = !isHost || !ready;
   $('waiting-room-start-btn').textContent = isHost
-    ? (ready ? 'CONTINUE TO GAME' : 'WAIT FOR PLAYERS')
+    ? (ready ? (paid ? 'START ROUND · SIGN ON ONYX' : 'CONTINUE TO GAME') : 'WAIT FOR PLAYERS')
     : 'WAITING FOR HOST';
 }
 
@@ -2704,14 +2704,19 @@ async function startHostedMatch() {
     updateWaitingRoomUI(count);
     return;
   }
-  if (rewardRound) {
+  if (state.queueType === 'paid') {
     // Paid rounds need the on-chain clock started before the arena opens.
-    $('waiting-room-status').textContent = 'Starting the round on Onyx…';
-    const started = await rewards.startRound(rewardRound.id).catch(() => false);
+    notice('Sign the round start in Adena — entrants are then locked in.', 30000);
+    const id = rewardRound?.id || state.roomCode;
+    const started = await rewards.startRound(id).catch((error) => {
+      notice(error.message || String(error), 10000);
+      return false;
+    });
     if (!started) {
-      $('waiting-room-status').textContent = 'The round could not be started on Onyx. Try again.';
+      notice('The round start was not signed, so the match has not begun.', 10000);
       return;
     }
+    notice('Round started. Loading the arena…', 8000);
   }
   state.roomStarted = true;
   broadcastState(performance.now(), true);
@@ -2733,8 +2738,11 @@ function beginMatch(online) {
   state.roundEnded = false;
   state.roundEndsAt = performance.now() + MATCH_DURATION_MS;
   $('start-screen').classList.add('hidden');
+  $('waiting-room-screen').classList.add('hidden');
+  $('lobby-shell').classList.add('hidden');
   $('hud').classList.remove('hidden');
   $('match-end-overlay').classList.add('hidden');
+  stopRosterPolling();
   $('hud-room').textContent = state.roomId;
   buildViewModel();
   addFeed((online ? 'QUEUE READY · ' : 'PRACTICE STARTED · ') + getMap(state.mapId).name);
