@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=10';
+import { createRewards } from './rewards.js?v=11';
 import { MAPS, getMap } from './maps.js?v=2';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -2511,7 +2511,7 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
 }
 
 /* ------------------------- paid private room (Onyx) ----------------------- */
-const paidRoom = { code: '', entry: 0, minimum: 3, round: 120 };
+const paidRoom = { code: '', entry: 0, minimum: 3 };
 
 function paidRoomEl(id) { return $(id); }
 
@@ -2567,15 +2567,9 @@ async function createPaidRoomDraft() {
     paidRoomStatus('Choose a whole number of players from 3 to 10.', 'error');
     return;
   }
-  const round = Math.round(Number(paidRoomEl('paid-room-round')?.value || 120));
-  if (!Number.isInteger(round) || round < 30 || round > 600) {
-    paidRoomStatus('Round length must be between 30 and 600 seconds.', 'error');
-    return;
-  }
   paidRoom.code = paidRoomCode();
   paidRoom.entry = entry;
   paidRoom.minimum = minimum;
-  paidRoom.round = round;
   paidRoomEl('paid-room-code').textContent = paidRoom.code;
   paidRoomEl('paid-room-stage').classList.remove('hidden');
   paidRoomStatus('');
@@ -2592,7 +2586,6 @@ async function confirmPaidRoom() {
       map: state.mapId,
       minimum: paidRoom.minimum,
       entry: paidRoom.entry,
-      round: paidRoom.round,
     });
     if (!ok) {
       paidRoomStatus('The room payment was not confirmed.', 'error');
@@ -2603,7 +2596,7 @@ async function confirmPaidRoom() {
     rewardRound = { id: paidRoom.code, account, roster: info?.roster || [account], entry: paidRoom.entry, deaths: 0 };
     state.paidEntry = paidRoom.entry;
     // A realm without per-room rounds ignores the requested length; follow the chain.
-    state.roundSeconds = Number(info?.round) || paidRoom.round;
+    state.roundSeconds = Number(info?.round) || DEFAULT_ROUND_SECONDS;
     const joined = await connectToRoom(paidRoom.code, 'host', paidRoom.minimum, paidRoom.code);
     if (!joined) {
       paidRoomStatus('Room opened on Onyx but the peer connection failed. Retry from ONYX MATCHES.', 'error');

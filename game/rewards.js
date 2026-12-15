@@ -6,6 +6,8 @@ const PUBLIC_ENTRY = 2_000_000;
 const MAX_ENTRY = 1_000_000_000_000;
 const $ = (id) => document.getElementById(id);
 const el = (id) => document.getElementById(id);
+  // How many arguments the deployed OpenPaid takes: 4 before per-room rounds.
+  const OPENPAID_ARGS = Number(document.querySelector('meta[name="arena:openpaid-args"]')?.content || 4) || 4;
 const validCode = (code) => /^[a-z0-9]{12}$/.test(code);
 const now = () => Math.floor(Date.now() / 1000);
 const formatGnot = (ugnot) => (ugnot / 1e6).toFixed(6);
@@ -497,14 +499,12 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   async function openPaidRoom({ id, map, minimum, entry, round = 120 }) {
     try {
       const account = await address();
-      let result;
-      try {
-        result = await transaction('OpenPaid', [id, map, String(minimum), String(entry), String(round)], `${entry}ugnot`);
-      } catch (error) {
-        // Realms deployed before the per-room round take four arguments.
-        if (!/wrong number of arguments/i.test(String(error.message || error))) throw error;
-        result = await transaction('OpenPaid', [id, map, String(minimum), String(entry)], `${entry}ugnot`);
-      }
+          // The realm on Onyx predates the per-room round and takes four
+      // arguments. Set <meta name="arena:openpaid-args" content="5"> once a
+      // realm with the round parameter is deployed.
+      const args = [id, map, String(minimum), String(entry)];
+      if (OPENPAID_ARGS >= 5) args.push(String(round));
+      const result = await transaction('OpenPaid', args, `${entry}ugnot`);
       if (result.confirmed) return true;
       // Broadcast without a receipt is normal for Adena; wait for the match.
       const live = await awaitChain(async () => {
