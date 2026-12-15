@@ -7,7 +7,7 @@ import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
 import { createRewards } from './rewards.js?v=11';
-import { MAPS, getMap } from './maps.js?v=2';
+import { MAPS, getMap } from './maps.js?v=3';
 import { findWalkablePath } from './navigation.js';
 import {
   DEFAULT_MIN_PLAYERS, MAX_ROOM_PLAYERS, MIN_ROOM_PLAYERS, QUEUE_PROTOCOL,
@@ -1055,10 +1055,9 @@ function resetPlayer() {
   state.slideSpeed = 0;
   state.dashTimer = 0;
   state.dashCooldown = 0;
-  const groundY = state.world.groundHeight ?? 0;
   const spawns = state.world.playerSpawns;
   const sp = spawns[Math.floor(Math.random() * spawns.length)];
-  state.pos.set(sp.x, groundY + state.eyeHeight, sp.z);
+  state.pos.set(sp.x, state.world.floorAt(sp.x, sp.z, -Infinity) + state.eyeHeight, sp.z);
   state.yaw = Math.atan2(sp.x, sp.z); // face the middle of the arena
   state.pitch = 0;
   state.ammo = weaponById(state.weaponId).magazine;
@@ -1172,7 +1171,7 @@ function setupWorld(mapId) {
   state.bots.length = 0;
   state.remotes.forEach((r) => { stopEntitySounds(r); activeAvatars.delete(r); scene.remove(r.group); disposeObject(r.group); });
   state.remotes.clear();
-  state.world = getMap(mapId).build(scene);
+  state.world = getMap(mapId).build(scene, { vfx });
   resetPlayer();
   const character = characterById(state.charId);
   state.playerAvatar = createAvatar(state.callsign, character.color, 'local', myId, character.hp, state.weaponId);
@@ -1723,14 +1722,14 @@ function updatePlayer(dt, now) {
   }
 
   const char = characterById(state.charId);
-  const groundY = state.world.groundHeight ?? 0;
   const previousX = state.pos.x, previousZ = state.pos.z;
   const wasCrouching = state.crouching;
   state.crouching = keys.has('ShiftLeft') || keys.has('ShiftRight');
   const feetBeforeStance = state.pos.y - state.eyeHeight;
   const targetEyeHeight = state.crouching ? CROUCH_EYE : EYE;
   state.eyeHeight += (targetEyeHeight - state.eyeHeight) * Math.min(1, dt * 14);
-  state.pos.y = Math.max(groundY, feetBeforeStance) + state.eyeHeight;
+  const standFloor = state.world.floorAt(state.pos.x, state.pos.z, feetBeforeStance + 0.2);
+  state.pos.y = Math.max(standFloor, feetBeforeStance) + state.eyeHeight;
   const forwardInput = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
   const strafeInput = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
   const speed = char.speed;
@@ -1773,13 +1772,19 @@ function updatePlayer(dt, now) {
       if (!state.world.blocked(nextX, state.pos.z, feet, radius, height)) state.pos.x = nextX;
       if (!state.world.blocked(state.pos.x, nextZ, feet, radius, height)) state.pos.z = nextZ;
     }
+    // Walk up steps, stairs and gentle terrain while grounded.
+    if (state.grounded) {
+      const stepFloor = state.world.floorAt(state.pos.x, state.pos.z, feet + 0.05);
+      if (stepFloor > feet) state.pos.y += Math.min(stepFloor - feet, 0.6);
+    }
   }
 
   if (keys.has('Space') && state.grounded) { state.velY = 5.2; state.grounded = false; }
   state.velY -= 15 * dt;
   let feet = state.pos.y - state.eyeHeight + state.velY * dt;
-  if (feet <= groundY) {
-    feet = groundY;
+  const landing = state.world.floorAt(state.pos.x, state.pos.z, Math.max(feet, state.pos.y - state.eyeHeight) + 0.05);
+  if (feet <= landing) {
+    feet = landing;
     state.velY = 0;
     state.grounded = true;
   } else {
@@ -1827,7 +1832,7 @@ function updateBots(dt, now) {
     }
 
     const pos = bot.group.position;
-    const groundY = state.world.groundHeight ?? 0;
+    const groundY = state.world.floorAt(pos.x, pos.z, pos.y);
     pos.y = groundY;
     const prevX = pos.x, prevZ = pos.z;
     let distW = Math.hypot(bot.waypoint.x - pos.x, bot.waypoint.z - pos.z);

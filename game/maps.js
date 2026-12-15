@@ -1,7 +1,7 @@
 // Three hand-procedured battlegrounds. Each map owns its palette, geometry,
 // lighting, fog, colliders and spawn points.
 import * as THREE from 'three';
-import { WorldBuilder, makeRandom } from './world.js';
+import { WorldBuilder, makeRandom, terrainNoise } from './world.js?v=2';
 
 function wallAlongX(b, z, from, to, gapA, gapB, h, color, thickness = 0.7) {
   const segments = gapA === null ? [[from, to]] : [[from, gapA], [gapB, to]];
@@ -29,9 +29,9 @@ function crateStack(b, x, z, count, size = 1.5, color = 0x526273) {
 }
 
 /* -------------------------------------------------------------------------- */
-/* 1. THE FOUNDRY — indoor close-quarters arena                              */
+/* 1. THE FOUNDRY — indoor close-quarters arena with a mezzanine and glazing  */
 /* -------------------------------------------------------------------------- */
-function buildFoundry(scene) {
+function buildFoundry(scene, ctx = {}) {
   const b = new WorldBuilder(scene, {
     sky: 0x0a111a,
     fogColor: 0x0c1520,
@@ -56,14 +56,24 @@ function buildFoundry(scene) {
   const wall = 0x4b5a6b;
   const metal = 0x5e6f80;
 
+  // Warm dusk visible through the glazing.
+  b.sky({ zenith: 0x14263d, horizon: 0xd98a4a, ground: 0x20160f, sunDir: [0.55, 0.16, 0.82], sunTint: 0xffd2a0 });
+
   b.box(0, -0.2, 0, 62, 0.4, 62, 0x2a3543, { collide: false });
   b.box(0, 7.2, 0, 62, 0.4, 62, 0x1b2531, { collide: false, shootable: false });
+  // Ceiling trusses.
+  for (let x = -27; x <= 27; x += 6) {
+    b.box(x, 6.55, 0, 0.3, 0.5, 58, 0x2a3742, { collide: false, shootable: false, roughness: 0.6, metalness: 0.4 });
+  }
+  for (let z = -24; z <= 24; z += 8) {
+    b.box(0, 6.2, z, 58, 0.12, 0.3, 0x222d38, { collide: false, shootable: false, roughness: 0.6, metalness: 0.4 });
+  }
 
-  // Outer shell.
-  wallAlongX(b, -31, -31, 31, null, null, 7, concrete, 0.8);
-  wallAlongX(b, 31, -31, 31, null, null, 7, concrete, 0.8);
-  wallAlongZ(b, -31, -31, 31, null, null, 7, concrete, 0.8);
-  wallAlongZ(b, 31, -31, 31, null, null, 7, concrete, 0.8);
+  // Outer shell: window walls with large glazing instead of blank concrete.
+  b.windowWall('x', -31, -31, 31, 1.1, 4.7, 7, { color: concrete, panes: 10, glassGlow: 0.5 });
+  b.windowWall('x', 31, -31, 31, 1.1, 4.7, 7, { color: concrete, panes: 10, glassGlow: 0.5 });
+  b.windowWall('z', -31, -31, 31, 1.1, 4.7, 7, { color: concrete, panes: 10, glassGlow: 0.5 });
+  b.windowWall('z', 31, -31, 31, 1.1, 4.7, 7, { color: concrete, panes: 10, glassGlow: 0.5 });
 
   // Interior rooms and corridors with door gaps.
   wallAlongZ(b, -10, -30, 14, -7, -2, 6, wall);
@@ -77,6 +87,29 @@ function buildFoundry(scene) {
   for (const [x, z] of [[-27, -27], [27, -27], [-27, 27], [27, 27], [-10, 2], [12, -13]]) {
     b.box(x, 3, z, 1.5, 6, 1.5, metal, { collide: true });
   }
+
+  // Mezzanine along the north wall, reached by two stair flights.
+  b.catwalk(-18, 2.85, -28.0, 18, 3.4, { rails: ['s'], color: 0x41525f });
+  b.catwalk(14, 2.85, -28.0, 6, 3.4, { rails: ['s'], color: 0x41525f, noPosts: true });
+  b.stairs(-24.5, 0, -22.6, { steps: 10, rise: 0.285, run: 0.44, width: 2.2, axis: 'z', dir: -1, color: 0x53606d });
+  b.stairs(4.2, 0, -22.6, { steps: 10, rise: 0.285, run: 0.44, width: 2.2, axis: 'z', dir: -1, color: 0x53606d });
+  // Crates on the mezzanine, visible from below.
+  b.box(-20, 3.5, -28.4, 1.6, 1.3, 1.6, 0x526273, { collide: true, roughness: 0.6, metalness: 0.35 });
+  b.box(16, 3.5, -28.4, 1.6, 1.3, 1.6, 0x526273, { collide: true, roughness: 0.6, metalness: 0.35 });
+
+  // Shipping containers used as hard cover.
+  b.container(-22, 0, 16, 0.28, 0x2f6d8f);
+  b.container(21, 0, -4, -0.18, 0x8a4a2c);
+  b.container(20.5, 2.6, -4.4, -0.18, 0x2f6d8f, { h: 2.4 });
+  b.container(24, 0, 25, Math.PI / 2, 0x3c7a55, { w: 5.4 });
+
+  // Barrels, pipes and vents.
+  for (const [x, z, c] of [[-14, 8, 0xb5562b], [-13.2, 9.2, 0x2f6d8f], [8, -21, 0xb5562b], [26, 6, 0x8f9aa5], [-26, 6, 0xb5562b]]) {
+    b.barrel(x, 0, z, c);
+  }
+  b.pipe(-28, 5.4, -6, 28, 5.4, -6, 0.22, 0x6d7d8c);
+  b.pipe(-28, 5.4, -6.6, 28, 5.4, -6.6, 0.12, 0x8d9aa6);
+  b.pipe(9, 0.2, -14, 9, 5.4, -14, 0.18, 0x6d7d8c);
 
   // Crates, stacks and low cover.
   [
@@ -92,6 +125,10 @@ function buildFoundry(scene) {
         { emissive: 0x69bcd8, emissiveIntensity: 1.4, shootable: false });
     }
   }
+  // Emissive sconces under the mezzanine edge.
+  for (const x of [-24, -18, -12, 2, 8, 14, 17]) {
+    b.box(x, 2.7, -26.2, 0.5, 0.12, 0.2, 0xffb066, { emissive: 0xff8a3a, emissiveIntensity: 1.6, shootable: false });
+  }
   b.box(-30.5, 3.5, 0, 0.12, 1.2, 8, 0xff8c42, { emissive: 0xff6a1e, emissiveIntensity: 1.2, shootable: false });
   b.box(30.5, 3.5, 0, 0.12, 1.2, 8, 0x45d7ff, { emissive: 0x1f9dc9, emissiveIntensity: 1.2, shootable: false });
 
@@ -99,24 +136,35 @@ function buildFoundry(scene) {
   b.pointLight(20, 5.5, 16, 0x59c8ff, 75, 26);
   b.pointLight(0, 5.5, 0, 0xffd7a0, 55, 22);
   b.pointLight(-18, 5.5, 20, 0x59c8ff, 60, 22);
+  b.pointLight(-16, 4.2, -24, 0xffa055, 45, 18);
+
+  // Glowing embers drifting up from the barrel cluster and a floor vent.
+  b.emit(ctx.vfx, 'ember', new THREE.Vector3(-13.5, 1.05, 8.6), 0.22, {
+    additive: true, color: 0xff9a4a, size: 0.16, size1: 0.04, life: 1.8,
+    vel: new THREE.Vector3(0.1, 0.85, 0.05), gravity: -0.15, drag: 0.4, opacity: 0.9, fadeIn: 0.15, jitter: 0.5,
+  });
+  b.emit(ctx.vfx, 'ember', new THREE.Vector3(8, 0.9, -21), 0.45, {
+    additive: true, color: 0xffb066, size: 0.12, size1: 0.03, life: 2.4,
+    vel: new THREE.Vector3(0, 0.6, 0), drag: 0.3, opacity: 0.75, fadeIn: 0.2, jitter: 0.35,
+  });
 
   return b;
 }
 
 /* -------------------------------------------------------------------------- */
-/* 2. VERDANT RUINS — foggy jungle with trees and broken stonework           */
+/* 2. VERDANT RUINS — rolling jungle terrain with trees and broken stonework  */
 /* -------------------------------------------------------------------------- */
-function buildJungle(scene) {
+function buildJungle(scene, ctx = {}) {
   const b = new WorldBuilder(scene, {
     sky: 0x234733,
-    fogColor: 0x244b35,
-    fogDensity: 0.026,
-    hemiSky: 0x9fd99a,
+    fogColor: 0x3d6b52,
+    fogDensity: 0.022,
+    hemiSky: 0xa6e0a2,
     hemiGround: 0x1d331f,
     hemiIntensity: 0.95,
     ambientIntensity: 0.4,
     sunColor: 0xffe6a8,
-    sunIntensity: 0.8,
+    sunIntensity: 0.85,
     sunPos: [18, 38, -12],
     bounds: { minX: -37, maxX: 37, minZ: -37, maxZ: 37 },
     playerSpawns: [new THREE.Vector3(0, 0, 21), new THREE.Vector3(4, 0, 24)],
@@ -127,17 +175,27 @@ function buildJungle(scene) {
     ]
   });
 
+  b.sky({ zenith: 0x2b5a6b, horizon: 0xc8e0b8, ground: 0x18271a, sunDir: [0.42, 0.38, -0.3], sunTint: 0xfff0c0 });
+
+  // Rolling terrain: flat in the ruin courtyard, hills further out.
+  const hills = (x, z) => {
+    const r = Math.hypot(x, z);
+    const edge = Math.min(1, Math.max(0, (r - 15) / 14));
+    const rim = Math.min(1, Math.max(0, (38 - r) / 6));  // keep the arena edge flat
+    return terrainNoise(x, z, 3.7) * 1.5 * edge * rim;
+  };
+  b.setTerrain(hills);
+  b.terrain(120, 120, 96, hills, 0x24402a, 0x4a7a45, { y: 0, shootable: false });
+
   const rand = makeRandom(90210);
   const spawns = [...b.playerSpawns, ...b.botSpawns];
   const clearOfSpawns = (x, z, d) => spawns.every((p) => Math.hypot(p.x - x, p.z - z) > d);
 
-  b.ground(110, 110, 0x2c4d31, 0, { segsX: 20, segsZ: 20 });
-
-  // Dirt clearings and dark undergrowth patches.
+  // Dirt clearings and dark undergrowth patches follow the terrain.
   for (let i = 0; i < 34; i++) {
     const x = (rand() * 2 - 1) * 36;
     const z = (rand() * 2 - 1) * 36;
-    b.cylinder(x, 0.015, z, 1.4 + rand() * 3.4, 1.6 + rand() * 3.6, 0.03,
+    b.cylinder(x, hills(x, z) + 0.015, z, 1.4 + rand() * 3.4, 1.6 + rand() * 3.6, 0.03,
       rand() > 0.5 ? 0x53452c : 0x24402a, { segments: 9, collide: false, shootable: false });
   }
 
@@ -148,32 +206,40 @@ function buildJungle(scene) {
     const z = (rand() * 2 - 1) * 36;
     if (!clearOfSpawns(x, z, 4.2)) continue;
     if (Math.abs(x) < 6 && Math.abs(z) < 6) continue; // keep the ruin courtyard open
+    const base = hills(x, z);
     const h = 5 + rand() * 4;
     const r = 0.28 + rand() * 0.22;
     const trunkColor = rand() > 0.5 ? 0x5b442d : 0x6b5237;
-    b.cylinder(x, h / 2, z, r * 0.75, r, h, trunkColor, { collide: true, segments: 7 });
+    b.cylinder(x, base + h / 2, z, r * 0.75, r, h, trunkColor, { collide: true, segments: 7 });
     const leaf = [0x2f7a3c, 0x3c9148, 0x4aa457, 0x286b39][Math.floor(rand() * 4)];
     for (let k = 0; k < 3; k++) {
-      const y = h * (0.62 + k * 0.19);
+      const y = base + h * (0.62 + k * 0.19);
       const radius = (2.5 - k * 0.45) * (0.85 + rand() * 0.3);
       b.cone(x, y + 1.2, z, radius, 2.6 + rand(), leaf,
         { collide: false, segments: 7, flatShading: true });
     }
     // Hanging vines on some trees.
     if (rand() > 0.6) {
-      b.cylinder(x + r * 1.8, h * 0.62, z, 0.05, 0.05, h * 0.55, 0x4d8b46,
+      b.cylinder(x + r * 1.8, base + h * 0.62, z, 0.05, 0.05, h * 0.55, 0x4d8b46,
         { collide: false, segments: 4, shootable: false });
     }
     planted++;
   }
 
-  // Ruined stone courtyard.
+  // Ruined stone courtyard with a raised shrine terrace and stairs.
   const stone = 0x70765f;
   const moss = 0x48613e;
   wallAlongX(b, -12, -15, 15, -3, 3, 4.2, stone, 1.2);
   wallAlongX(b, 12, -15, 15, -4, 2, 3.6, stone, 1.2);
   wallAlongZ(b, -15, -12, 12, -2, 4, 4.6, stone, 1.2);
   wallAlongZ(b, 15, -12, 12, -5, 1, 3.2, stone, 1.2);
+
+  // Raised terrace at the north side of the courtyard.
+  b.box(0, 0.45, -9.5, 11, 0.9, 4.4, stone, { collide: true, platform: true, roughness: 0.9 });
+  b.stairs(0, 0, -6.4, { steps: 4, rise: 0.225, run: 0.4, width: 3.2, axis: 'z', dir: -1, color: stone });
+  b.box(0, 1.15, -11.3, 6.4, 0.5, 0.6, stone, { collide: true });
+  b.box(-1.8, 2.1, -11.3, 0.5, 1.4, 0.6, stone, { collide: true });
+  b.box(1.8, 2.1, -11.3, 0.5, 1.4, 0.6, stone, { collide: true });
 
   for (const [x, z, h] of [[-8, -8, 5], [8, -8, 3.5], [-8, 8, 4], [8, 8, 5.5]]) {
     b.box(x, h / 2, z, 1.4, h, 1.4, stone, { collide: true });
@@ -185,27 +251,34 @@ function buildJungle(scene) {
   b.box(0, 3.7, 0, 7, 0.8, 1.3, stone, { collide: true });
   b.box(0, 4.1, 0, 5.4, 0.16, 1.4, moss, { collide: false });
 
-  // Fallen blocks and scattered boulders.
+  // Fallen blocks and scattered boulders sit on the ground.
   for (let i = 0; i < 26; i++) {
     const x = (rand() * 2 - 1) * 34;
     const z = (rand() * 2 - 1) * 34;
     if (!clearOfSpawns(x, z, 3)) continue;
+    const base = hills(x, z);
     if (rand() > 0.55) {
-      b.rock(x, 0.45, z, 0.7 + rand() * 0.9, stone,
+      b.rock(x, base + 0.45, z, 0.7 + rand() * 0.9, stone,
         { collide: true, rotY: rand() * 3, sy: 0.65 });
     } else {
-      b.box(x, 0.4, z, 2 + rand() * 1.5, 0.8, 1.5, moss,
+      b.box(x, base + 0.4, z, 2 + rand() * 1.5, 0.8, 1.5, moss,
         { collide: true, rotY: rand() * 1.2 });
     }
   }
+
+  // A supply cache: container and drums half swallowed by the growth.
+  b.container(-21, hills(-21, 14), 14, 0.5, 0x3f5a44, { h: 2.4 });
+  b.barrel(-18.4, hills(-18.4, 12.4), 12.4, 0x5a6b52);
+  b.barrel(-19.2, hills(-19.2, 11.2), 11.2, 0x4a5a44);
 
   // Fern clumps for readable foliage silhouettes.
   for (let i = 0; i < 48; i++) {
     const x = (rand() * 2 - 1) * 35;
     const z = (rand() * 2 - 1) * 35;
     if (!clearOfSpawns(x, z, 2.5)) continue;
+    const base = hills(x, z);
     for (let k = 0; k < 3; k++) {
-      b.cone(x + (rand() - 0.5) * 1.2, 0.55, z + (rand() - 0.5) * 1.2,
+      b.cone(x + (rand() - 0.5) * 1.2, base + 0.55, z + (rand() - 0.5) * 1.2,
         0.42 + rand() * 0.25, 1.1 + rand() * 0.7, 0x3f9a4b,
         { collide: false, segments: 5, shootable: false });
     }
@@ -215,13 +288,21 @@ function buildJungle(scene) {
   b.pointLight(-18, 5, 18, 0x9fe0a0, 0.8, 22);
   b.pointLight(18, 5, -18, 0x9fe0a0, 0.7, 22);
 
+  // Ground mist rolling through the trees.
+  for (const [mx, mz] of [[-14, 10], [16, -8], [-6, -18], [20, 16], [-24, -6]]) {
+    b.emit(ctx.vfx, 'smokeSoft', new THREE.Vector3(mx, hills(mx, mz) + 0.9, mz), 1.6, {
+      color: 0xb9d6c0, size: 5.5, size1: 8.5, life: 7, opacity: 0.16,
+      vel: new THREE.Vector3(0.25, 0.02, 0.1), drag: 0.05, fadeIn: 0.35, fadePow: 1.2, jitter: 3, drift: 0.6,
+    });
+  }
+
   return b;
 }
 
 /* -------------------------------------------------------------------------- */
-/* 3. SUNKEN ATOLL — desert island with water, palms and bleached rock       */
+/* 3. SUNKEN ATOLL — desert island with dunes, water, palms and bleached rock */
 /* -------------------------------------------------------------------------- */
-function buildAtoll(scene) {
+function buildAtoll(scene, ctx = {}) {
   const b = new WorldBuilder(scene, {
     sky: 0x8acbe8,
     groundHeight: 0.02,
@@ -242,6 +323,8 @@ function buildAtoll(scene) {
     ]
   });
 
+  b.sky({ zenith: 0x2f78b8, horizon: 0xf6dfae, ground: 0x7a6137, sunDir: [0.5, 0.3, 0.4], sunTint: 0xfff3cf });
+
   const rand = makeRandom(424242);
   const spawns = [...b.playerSpawns, ...b.botSpawns];
   const clearOfSpawns = (x, z, d) => spawns.every((p) => Math.hypot(p.x - x, p.z - z) > d);
@@ -260,31 +343,33 @@ function buildAtoll(scene) {
     attr.needsUpdate = true;
   });
 
-  // Sand shelf and wind-shaped dunes.
-  b.cylinder(0, -0.32, 0, 31, 33, 0.64, 0xd8b87b, { segments: 40, collide: true});
-  b.ground(70, 70, 0xe2c489, 0.02, { segsX: 18, segsZ: 18, shootable: false });
-  for (let i = 0; i < 22; i++) {
-    const a = rand() * Math.PI * 2;
-    const d = 14 + rand() * 18;
-    b.sphere(Math.cos(a) * d, -0.55, Math.sin(a) * d, 2.4 + rand() * 2.6, 0xd3b276,
-      { collide: false, sy: 0.22, segments: 10, shootable: false });
-  }
+  // Sand shelf, then dune terrain that is flat near the centre.
+  b.cylinder(0, -0.34, 0, 31, 33.5, 0.66, 0xd8b87b, { segments: 48, collide: true, shootable: false });
+  const dunes = (x, z) => {
+    const r = Math.hypot(x, z);
+    const edge = Math.min(1, Math.max(0, (r - 12) / 12));
+    const rim = Math.min(1, Math.max(0, (34 - r) / 5));
+    return terrainNoise(x * 0.9, z * 0.9, 11.3) * 0.7 * edge * rim;
+  };
+  b.setTerrain(dunes);
+  b.terrain(72, 72, 80, dunes, 0xc9a86c, 0xf0d69a, { y: 0.02, shootable: false });
 
   // Palms: leaning segmented trunks with broad fronds.
   function palm(x, z, scale = 1) {
+    const base = dunes(x, z);
     const lean = (rand() - 0.5) * 0.55;
     const leanZ = (rand() - 0.5) * 0.55;
     const segments = 5;
     const segH = 1.5 * scale;
     for (let i = 0; i < segments; i++) {
       const t = i / segments;
-      b.cylinder(x + lean * t * t * 3, segH * (i + 0.5), z + leanZ * t * t * 3,
+      b.cylinder(x + lean * t * t * 3, base + segH * (i + 0.5), z + leanZ * t * t * 3,
         0.22 * scale - t * 0.06, 0.26 * scale - t * 0.06, segH + 0.05, 0x8b643b,
         { collide: i < 2, segments: 6, rotZ: lean * 0.3 });
     }
     const cx = x + lean * 3;
     const cz = z + leanZ * 3;
-    const top = segments * segH;
+    const top = base + segments * segH;
     for (let k = 0; k < 7; k++) {
       const a = (k / 7) * Math.PI * 2;
       const frond = b.box(cx + Math.cos(a) * 1.3 * scale, top + 0.15, cz + Math.sin(a) * 1.3 * scale,
@@ -307,7 +392,13 @@ function buildAtoll(scene) {
   b.box(0, 4.25, -6, 9, 0.7, 1.5, limestone, { collide: true });
   b.box(-13, 1.6, 5, 7, 3.2, 1.1, limestone, { collide: true });
   b.box(13, 1.2, 8, 6, 2.4, 1.1, limestone, { collide: true });
-  b.box(0, 0.75, 12, 5, 1.5, 1.4, limestone, { collide: true });
+  b.box(0, 0.75, 12, 5, 1.5, 1.4, limestone, { collide: true, platform: true });
+
+  // Beached container and drums.
+  b.container(19, 0, -2, 0.42, 0x8a4a2c, { h: 2.5 });
+  b.container(18.4, 2.5, -2.3, 0.42, 0x2f6d8f, { h: 2.3 });
+  b.barrel(-16, 0, -6, 0xb5562b);
+  b.barrel(-15.2, 0, -4.8, 0x8f9aa5);
 
   for (let i = 0; i < 30; i++) {
     const a = rand() * Math.PI * 2;
@@ -315,16 +406,24 @@ function buildAtoll(scene) {
     const x = Math.cos(a) * d;
     const z = Math.sin(a) * d;
     if (!clearOfSpawns(x, z, 3)) continue;
-    b.rock(x, 0.35, z, 0.6 + rand() * 1.1, rand() > 0.5 ? 0x938d7e : 0xa8a08c,
+    b.rock(x, dunes(x, z) + 0.35, z, 0.6 + rand() * 1.1, rand() > 0.5 ? 0x938d7e : 0xa8a08c,
       { collide: true, rotY: rand() * 6, sy: 0.7 });
   }
   crateStack(b, -10, -14, 2, 1.4, 0x9a7950);
   crateStack(b, 11, 14, 1, 1.4, 0x9a7950);
   crateStack(b, 3, -17, 2, 1.4, 0x9a7950);
 
-  // A few weathered posts on the beach.
+  // Weathered posts on the beach.
   for (const [x, z] of [[-28, 3], [28, -6], [-15, -26]]) {
     b.cylinder(x, 1.1, z, 0.16, 0.2, 2.2, 0x7b5c3d, { collide: true, segments: 6 });
+  }
+
+  // Light surf haze along the shoreline.
+  for (const [sx, sz] of [[-30, 8], [30, -10], [6, -31], [-18, 26]]) {
+    b.emit(ctx.vfx, 'smokeSoft', new THREE.Vector3(sx, 0.2, sz), 2.2, {
+      color: 0xffffff, size: 4, size1: 7, life: 5, opacity: 0.14,
+      vel: new THREE.Vector3(0.2, 0.1, 0.05), drag: 0.05, fadeIn: 0.3, fadePow: 1.2, jitter: 2.5, drift: 0.5,
+    });
   }
 
   return b;
