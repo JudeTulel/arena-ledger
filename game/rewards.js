@@ -497,7 +497,14 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   async function openPaidRoom({ id, map, minimum, entry, round = 120 }) {
     try {
       const account = await address();
-      const result = await transaction('OpenPaid', [id, map, String(minimum), String(entry), String(round)], `${entry}ugnot`);
+      let result;
+      try {
+        result = await transaction('OpenPaid', [id, map, String(minimum), String(entry), String(round)], `${entry}ugnot`);
+      } catch (error) {
+        // Realms deployed before the per-room round take four arguments.
+        if (!/wrong number of arguments/i.test(String(error.message || error))) throw error;
+        result = await transaction('OpenPaid', [id, map, String(minimum), String(entry)], `${entry}ugnot`);
+      }
       if (result.confirmed) return true;
       // Broadcast without a receipt is normal for Adena; wait for the match.
       const live = await awaitChain(async () => {

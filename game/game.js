@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=9';
+import { createRewards } from './rewards.js?v=10';
 import { MAPS, getMap } from './maps.js?v=2';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -2602,7 +2602,8 @@ async function confirmPaidRoom() {
     const info = await rewards.matchInfo(paidRoom.code).catch(() => null);
     rewardRound = { id: paidRoom.code, account, roster: info?.roster || [account], entry: paidRoom.entry, deaths: 0 };
     state.paidEntry = paidRoom.entry;
-    state.roundSeconds = paidRoom.round;
+    // A realm without per-room rounds ignores the requested length; follow the chain.
+    state.roundSeconds = Number(info?.round) || paidRoom.round;
     const joined = await connectToRoom(paidRoom.code, 'host', paidRoom.minimum, paidRoom.code);
     if (!joined) {
       paidRoomStatus('Room opened on Onyx but the peer connection failed. Retry from ONYX MATCHES.', 'error');
