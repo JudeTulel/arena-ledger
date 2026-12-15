@@ -17,7 +17,9 @@ const (
 	minPlayers         = 3
 	maxPlayers         = 10
 	lobbySeconds int64 = 1800
-	roundSeconds int64 = 60
+	defaultRound int64 = 120
+	minRound     int64 = 30
+	maxRound     int64 = 600
 	voteSeconds  int64 = 600
 )
 
@@ -28,6 +30,7 @@ type match struct {
 	public    bool
 	minimum   int
 	entry     int64
+	round     int64
 	joinUntil int64
 	starts    int64
 	voteUntil int64
@@ -195,7 +198,7 @@ func Open(cur realm, id string, mapID string, minimum int, public bool) {
 	if public {
 		entry = publicEntry
 	}
-	openMatch(user(cur), id, mapID, minimum, public, entry)
+	openMatch(user(cur), id, mapID, minimum, public, entry, defaultRound)
 }
 
 /**
@@ -206,9 +209,10 @@ func Open(cur realm, id string, mapID string, minimum int, public bool) {
  * @param mapID The arena map identifier.
  * @param minimum The number of players needed to start, from 3 to 10.
  * @param entry The price per seat in ugnot, including the host's seat.
+ * @param round The round length in seconds, from 30 to 600.
  */
-func OpenPaid(cur realm, id string, mapID string, minimum int, entry int64) {
-	openMatch(user(cur), id, mapID, minimum, false, entry)
+func OpenPaid(cur realm, id string, mapID string, minimum int, entry int64, round int64) {
+	openMatch(user(cur), id, mapID, minimum, false, entry, round)
 }
 
 /**
@@ -220,8 +224,9 @@ func OpenPaid(cur realm, id string, mapID string, minimum int, entry int64) {
  * @param minimum The roster size required to start.
  * @param public Whether to list the lobby for Quick Play.
  * @param entry The exact price per seat in ugnot.
+ * @param round The round length in seconds.
  */
-func openMatch(a address, id string, mapID string, minimum int, public bool, entry int64) {
+func openMatch(a address, id string, mapID string, minimum int, public bool, entry int64, round int64) {
 	if !validID(id) {
 		panic("invalid match id: expected 12 lowercase letters or digits")
 	}
@@ -230,6 +235,9 @@ func openMatch(a address, id string, mapID string, minimum int, public bool, ent
 	}
 	if minimum < minPlayers || minimum > maxPlayers {
 		panic("invalid match settings")
+	}
+	if round < minRound || round > maxRound {
+		panic("round length must be between " + strconv.FormatInt(minRound, 10) + " and " + strconv.FormatInt(maxRound, 10) + " seconds")
 	}
 	if entry < 1 || entry > maxEntry {
 		panic("entry price must be between 1 and " + strconv.FormatInt(maxEntry, 10) + "ugnot")
@@ -240,7 +248,7 @@ func openMatch(a address, id string, mapID string, minimum int, public bool, ent
 	if public && PublicMatch() != "" {
 		panic("public match already available")
 	}
-	m := &match{host: a, mapID: mapID, public: public, minimum: minimum, entry: entry, joinUntil: time.Now().Unix() + lobbySeconds, votes: make(map[address]string), totals: make(map[string]int)}
+	m := &match{host: a, mapID: mapID, public: public, minimum: minimum, entry: entry, round: round, joinUntil: time.Now().Unix() + lobbySeconds, votes: make(map[address]string), totals: make(map[string]int)}
 	enter(m, a)
 	matches[id] = m
 	if public {
@@ -276,7 +284,7 @@ func Start(cur realm, id string) {
 		panic("wallet cannot start this match")
 	}
 	m.starts = now + 15
-	m.voteUntil = m.starts + roundSeconds + voteSeconds
+	m.voteUntil = m.starts + m.round + voteSeconds
 	// Reserve the full bonus from the available pool so other matches cannot spend it.
 	if m.public {
 		bonus := m.prizePool()
@@ -396,7 +404,7 @@ func Dispute(cur realm, id string) {
 func votingMatch(id string) *match {
 	m := get(id)
 	now := time.Now().Unix()
-	if m.closed || m.starts == 0 || now < m.starts+roundSeconds || now >= m.voteUntil {
+	if m.closed || m.starts == 0 || now < m.starts+m.round || now >= m.voteUntil {
 		panic("vote closed")
 	}
 	return m
@@ -520,7 +528,8 @@ func MatchStatus(id string) string {
 		strconv.FormatInt(m.joinUntil, 10), strconv.FormatInt(m.starts, 10),
 		strconv.FormatInt(m.voteUntil, 10), strconv.FormatInt(m.boost, 10),
 		closed, strings.Join(roster, ","), m.result, m.proposal, strconv.FormatBool(m.public),
-		strconv.FormatInt(m.entryCost(), 10), strconv.FormatInt(m.prizePool(), 10)}, "|")
+		strconv.FormatInt(m.entryCost(), 10), strconv.FormatInt(m.prizePool(), 10),
+		strconv.FormatInt(m.round, 10)}, "|")
 }
 
 /**

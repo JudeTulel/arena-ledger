@@ -107,6 +107,9 @@
               <label class="paid-room-price" for="paid-room-price"><span>ENTRY PRICE (GNOT)</span>
                 <input id="paid-room-price" type="text" inputmode="decimal" value="0.0025" autocomplete="off" />
               </label>
+              <label class="paid-room-price" for="paid-room-round"><span>ROUND (SECONDS)</span>
+                <input id="paid-room-round" type="number" min="30" max="600" step="15" value="120" />
+              </label>
               <button id="paid-room-wallet-btn" type="button" class="paid-room-wallet-btn">CONNECT WALLET</button>
               <button id="paid-room-create-btn" type="button" class="paid-room-create">CREATE ROOM</button>
               <div id="paid-room-stage" class="paid-room-stage hidden">
@@ -317,6 +320,6 @@
   </div>
 
   <script src="./wallet.js?v=8"></script>
-  <script type="module" src="./game.js?v=58"></script>
+  <script type="module" src="./game.js?v=59"></script>
 </body>
 </html>

@@ -91,7 +91,7 @@ func TestQuickPlayReservesOnlyFullBoosts(cur realm, t *testing.T) {
 		}
 		roster := make([]address, tc.players)
 		roster[0] = host
-		m := &match{host: host, roster: roster, public: true, minimum: 3, entry: publicEntry, joinUntil: time.Now().Unix() + lobbySeconds}
+		m := &match{host: host, roster: roster, public: true, minimum: 3, entry: publicEntry, round: defaultRound, joinUntil: time.Now().Unix() + lobbySeconds}
 		matches[tc.id] = m
 		testing.SetRealm(testing.NewUserRealm(host))
 		testing.SetOriginSend(nil)
@@ -124,8 +124,8 @@ func TestThreeWalletMatchAndClaim(cur realm, t *testing.T) {
 
 	testing.SetRealm(testing.NewUserRealm(alice))
 	testing.SetOriginSend(payment)
-	OpenPaid(cross(cur), id, "foundry", 3, entry)
-	if !strings.HasSuffix(MatchStatus(id), "|false|2521|2446") {
+	OpenPaid(cross(cur), id, "foundry", 3, entry, 90)
+	if !strings.HasSuffix(MatchStatus(id), "|false|2521|2446|90") {
 		t.Fatal("private match did not publish its price and net prize pool")
 	}
 	testing.SetRealm(testing.NewUserRealm(bob))
@@ -150,7 +150,7 @@ func TestThreeWalletMatchAndClaim(cur realm, t *testing.T) {
 		t.Fatal("private round reserved community funds")
 	}
 
-	testing.SkipHeights(16)
+	testing.SkipHeights(16 + 90) // past the start lead-in and the 90s round
 	testing.SetRealm(testing.NewUserRealm(alice))
 	Vote(cross(cur), id, "3:1,2:2,1:3")
 	if Claimable(alice) != 0 || bank.GetCoin(admin, "ugnot") != deployerBefore {
@@ -186,7 +186,7 @@ func TestPublicQuickPlayCostsTwoGNOT(cur realm, t *testing.T) {
 	testing.SetRealm(testing.NewUserRealm(address("g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u")))
 	testing.SetOriginSend(chain.Coins{{Denom: "ugnot", Amount: price}})
 	Open(cross(cur), id, "foundry", 3, true)
-	if PublicMatch() != id || !strings.HasSuffix(MatchStatus(id), "|true|2000000|1200000") {
+	if PublicMatch() != id || !strings.HasSuffix(MatchStatus(id), "|true|2000000|1200000|120") {
 		t.Fatal("Quick Play did not publish its two GNOT price")
 	}
 	testing.SetRealm(testing.NewUserRealm(address("g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm")))

@@ -78,16 +78,18 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
 
   async function load(id) {
     const fields = (await read(id)).split('|');
-    if (fields.length < 12 || fields.length > 14) throw new Error('Onyx match not found.');
-    const [host, map, minimum, joinUntil, starts, voteUntil, boost, closed, addresses, result, proposal, publicRoom, price = String(LEGACY_ENTRY), basePool] = fields;
+    if (fields.length < 12 || fields.length > 15) throw new Error('Onyx match not found.');
+    const [host, map, minimum, joinUntil, starts, voteUntil, boost, closed, addresses, result, proposal, publicRoom, price = String(LEGACY_ENTRY), basePool, roundField] = fields;
     const entry = Number(price);
     if (!Number.isSafeInteger(entry) || entry < 1 || entry > MAX_ENTRY) throw new Error('Invalid Onyx entry price.');
     const roster = addresses.split(',');
     // Older realms took a 40% share from every room and omitted the base pool.
     const prizePool = basePool === undefined ? roster.length * (entry - Math.floor(entry * 40 / 100)) : Number(basePool);
     if (!Number.isSafeInteger(prizePool) || prizePool < 0 || prizePool > roster.length * entry) throw new Error('Invalid Onyx prize pool.');
+    // Realms older than the per-room round length omitted the last field.
+    const round = Number(roundField) > 0 ? Number(roundField) : 60;
     match = { id, host, map, minimum: Number(minimum), joinUntil: Number(joinUntil), starts: Number(starts),
-      voteUntil: Number(voteUntil), boost: Number(boost), closed: closed === '1', roster, result, proposal, publicRoom: publicRoom === 'true', entry, prizePool };
+      voteUntil: Number(voteUntil), boost: Number(boost), closed: closed === '1', roster, result, proposal, publicRoom: publicRoom === 'true', entry, prizePool, round };
     if (pendingOpen === id) pendingOpen = '';
     return match;
   }
@@ -492,10 +494,10 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   }());
 
   /** Opens a paid private room on Onyx and returns true once it is confirmed. */
-  async function openPaidRoom({ id, map, minimum, entry }) {
+  async function openPaidRoom({ id, map, minimum, entry, round = 120 }) {
     try {
       const account = await address();
-      const result = await transaction('OpenPaid', [id, map, String(minimum), String(entry)], `${entry}ugnot`);
+      const result = await transaction('OpenPaid', [id, map, String(minimum), String(entry), String(round)], `${entry}ugnot`);
       if (result.confirmed) return true;
       // Broadcast without a receipt is normal for Adena; wait for the match.
       const live = await awaitChain(async () => {
@@ -519,7 +521,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   /** Reads a match without rendering: entry, roster and clock. */
   async function matchInfo(id) {
     const info = await load(String(id || '').toLowerCase());
-    return { id: info.id, host: info.host || info.roster[0], entry: info.entry, roster: info.roster, starts: info.starts, closed: info.closed, minimum: info.minimum };
+    return { id: info.id, host: info.host || info.roster[0], entry: info.entry, roster: info.roster, starts: info.starts, closed: info.closed, minimum: info.minimum, round: info.round };
   }
 
   /** Pays the caller's seat in an existing paid match. */

@@ -68,7 +68,9 @@ roster, resolution, refunds — and nowhere else.**
 - Private rooms: 3% of the combined entries to the deployer. Quick Play: 40% of
   each entry to the community pool, the rest reserved as ranked prizes. Shares
   round down to whole ugnot.
-- Lobby window 30 minutes; round 60 seconds; vote window 10 minutes after it.
+- Lobby window 30 minutes. The host sets the round length when opening a private
+  room (30–600 s); Quick Play rounds are 120 s. The vote window is 10 minutes
+after the round ends.
 - Resolution needs a strict majority of the frozen roster on one table. Kill
   ties break by earlier roster seat; integer rounding remainder goes to first
   place.
