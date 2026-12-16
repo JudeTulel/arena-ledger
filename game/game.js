@@ -175,6 +175,8 @@ const state = {
   bots: [],
   effects: [],
   projectiles: [],
+  grenades: [],
+  grenadeReadyAt: 0,
   damageFlash: 0,
   hitMarker: 0,
   hitDirectionAngle: 0,
@@ -875,7 +877,7 @@ async function loadSoldierModel() {
   const assets = modelAssets();
   await Promise.all(assets.map(async (asset) => {
     try {
-      const gltf = await new GLTFLoader().loadAsync(`./models/${asset}?v=4`);
+      const gltf = await new GLTFLoader().loadAsync(`./models/${asset}?v=5`);
       const clips = {};
       for (const clip of gltf.animations) {
         const inPlace = clip.clone();
@@ -1175,6 +1177,7 @@ function spawnBots(count) {
 
 function setupWorld(mapId) {
   clearProjectiles();
+  clearGrenades();
   vfx.clear();
   if (state.world) state.world.dispose();
   if (state.playerAvatar) {
@@ -1488,6 +1491,140 @@ function applyHit(ent, damage, weapon, point) {
   if (ent.hp <= 0 && !ent.dead) registerKill(ent, weapon);
 }
 
+/* --------------------------------- grenades -------------------------------- */
+// A thrown, fused grenade: an arc with gravity, a short bounce, then a wide
+// blast using the same effects pipeline as the launcher's rounds.
+const GRENADE = {
+  fuse: 2.3,          // seconds from release to detonation
+  speed: 15.5,        // forward launch speed (m/s)
+  lift: 5.8,          // upward component of the launch
+  gravity: 16,        // m/s^2
+  radius: 7.5,        // blast radius (m)
+  damage: 220,        // at the centre; falls to 35% at the rim
+  minFalloff: 0.35,
+  cooldown: 3000,     // ms between throws
+  size: 0.13,
+};
+
+function clearGrenades() {
+  for (const g of state.grenades) {
+    scene.remove(g.mesh);
+    g.mesh.geometry.dispose();
+    g.mesh.material.dispose();
+  }
+  state.grenades.length = 0;
+}
+
+function throwGrenade(now = performance.now()) {
+  if (!state.started || !state.world || state.dead || state.roundEnded) return false;
+  if (now < state.grenadeReadyAt) return false;
+  state.grenadeReadyAt = now + GRENADE.cooldown;
+
+  camera.updateMatrixWorld();
+  const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+  // Release from just in front of the chest so the arc clears the player's own body.
+  const origin = state.pos.clone().addScaledVector(dir, 0.55);
+  origin.y -= 0.25;
+
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(GRENADE.size, 12, 10),
+    new THREE.MeshStandardMaterial({ color: 0x33413a, roughness: 0.55, metalness: 0.55 })
+  );
+  mesh.position.copy(origin);
+  const fuseRing = new THREE.Mesh(
+    new THREE.TorusGeometry(GRENADE.size * 0.95, 0.022, 6, 14),
+    new THREE.MeshBasicMaterial({ color: 0xffb347, toneMapped: false })
+  );
+  fuseRing.rotation.x = Math.PI / 2;
+  mesh.add(fuseRing);
+  scene.add(mesh);
+
+  state.grenades.push({
+    mesh,
+    pos: origin.clone(),
+    vel: dir.clone().multiplyScalar(GRENADE.speed).add(new THREE.Vector3(0, GRENADE.lift, 0)),
+    spin: new THREE.Vector3(9 + Math.random() * 4, 4 + Math.random() * 3, 0),
+    fuse: GRENADE.fuse,
+    owner: myId,
+  });
+
+  if (state.playerAvatar) {
+    playClip(state.playerAvatar, 'toss');
+    // The source clip has a long wind-up (3.2 s); 1.5x reads as a throw.
+    if (state.playerAvatar.anim?.current) state.playerAvatar.anim.current.timeScale = 1.5;
+  }
+  playSound('reload', state.playerAvatar, 0.5);
+  addFeed('GRENADE OUT', 'gold');
+  return true;
+}
+
+function updateGrenades(dt) {
+  for (let i = state.grenades.length - 1; i >= 0; i--) {
+    const g = state.grenades[i];
+    g.fuse -= dt;
+    g.vel.y -= GRENADE.gravity * dt;
+    const next = g.pos.clone().addScaledVector(g.vel, dt);
+
+    // Ground contact: the map reports the floor at the grenade's own height,
+    // so this also lets it land on crates and stair treads.
+    const floor = state.world ? state.world.floorAt(next.x, next.z, g.pos.y) : 0;
+    const restY = floor + GRENADE.size;
+    if (next.y <= restY && g.vel.y < 0) {
+      next.y = restY;
+      g.vel.y = -g.vel.y * 0.32;
+      g.vel.x *= 0.55;
+      g.vel.z *= 0.55;
+      if (Math.abs(g.vel.y) < 0.8) g.vel.set(0, 0, 0);
+    }
+    g.pos.copy(next);
+    g.mesh.position.copy(g.pos);
+    g.mesh.rotation.x += g.spin.x * dt;
+    g.mesh.rotation.z += g.spin.z * dt;
+
+    // The fuse band turns red-hot as it burns down.
+    const heat = 1 - Math.max(0, Math.min(1, g.fuse / GRENADE.fuse));
+    const ring = g.mesh.children[0];
+    if (ring && ring.material) {
+      ring.material.color.setRGB(1, 0.7 - 0.45 * heat, 0.25 - 0.2 * heat);
+      ring.scale.setScalar(0.8 + 0.35 * heat + (heat > 0.8 ? 0.12 * Math.sin(heat * 90) : 0));
+    }
+
+    if (g.fuse <= 0) detonateGrenade(g, i);
+  }
+}
+
+function detonateGrenade(g, index) {
+  const point = g.pos.clone();
+  scene.remove(g.mesh);
+  g.mesh.geometry.dispose();
+  g.mesh.material.dispose();
+  state.grenades.splice(index, 1);
+
+  const weapon = { id: 'grenade', name: 'GRENADE', color: 0xffa657, damage: GRENADE.damage, splash: GRENADE.radius, minFalloff: GRENADE.minFalloff };
+  vfx.explosion(point, weapon.color);
+
+  let killed = 0;
+  for (const ent of [...state.bots, ...state.remotes.values()]) {
+    if (ent.dead || !ent.group.visible) continue;
+    // Measure against the chest and the feet so a blast at head height still
+    // catches someone standing at the edge.
+    const chest = ent.group.position.clone().setY(ent.group.position.y + 1.1);
+    const feet = ent.group.position.clone();
+    const d = Math.min(chest.distanceTo(point), feet.distanceTo(point));
+    if (d >= weapon.splash) continue;
+    const falloff = 1 - d / weapon.splash;
+    const damage = weapon.damage * (weapon.minFalloff + (1 - weapon.minFalloff) * falloff);
+    applyHit(ent, damage, weapon, chest);
+    if (ent.dead) {
+      killed += 1;
+      vfx.skull(ent.group.position);
+    }
+  }
+  if (killed > 1) vfx.skull(point, 1.25);
+  addFeed(killed ? `GRENADE ▸ ${killed} DOWN` : 'GRENADE DETONATED', killed ? 'gold' : '');
+  if (state.playerAvatar) playSound('reload', state.playerAvatar, 0.3);
+}
+
 function attemptFire(now) {
   if (!state.started || !state.world || state.dead || state.reloading > 0 || now < state.nextFire) return;
   const w = weaponById(state.weaponId);
@@ -1729,6 +1866,7 @@ function returnToLobby() {
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
   for (const avatar of activeAvatars) stopEntitySounds(avatar);
   clearProjectiles();
+  clearGrenades();
   clearNetworkListeners();
   state.netReady = false;
   state.onlineMatch = false;
@@ -3045,6 +3183,7 @@ document.addEventListener('keydown', (e) => {
   if (!state.started || state.dead || document.pointerLockElement !== canvas) return;
   keys.add(e.code);
   if (e.code === 'KeyF' && !e.repeat) { state.adsLatched = !state.adsLatched; refreshAds(); }
+  if (e.code === 'KeyG' && !e.repeat) throwGrenade();
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyE' && !e.repeat) startDash();
   if (e.code.startsWith('Digit')) {
@@ -3187,6 +3326,7 @@ function frame(now) {
     updateBots(dt, now);
     syncRemotes(dt, now);
     updateProjectiles(dt);
+    updateGrenades(dt);
     updateEffects(dt);
     if (state.playerAvatar?.anim) {
       state.playerAvatar.anim.mixer.update(dt);
