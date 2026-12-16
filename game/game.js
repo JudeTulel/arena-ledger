@@ -130,6 +130,8 @@ const state = {
   pos: new THREE.Vector3(0, EYE, 20),
   thirdPerson: true,
   ads: false,
+  adsHeld: false,
+  adsLatched: false,
   adsAmount: 0,
   playerAvatar: null,
   playerSpeed: 0,
@@ -1650,6 +1652,8 @@ function killPlayer() {
   state.tokens = applyTokenDelta(state.tokens, -TOKEN_LOSS_PER_DEATH);
   saveDemoTokens();
   state.dead = true;
+  state.adsHeld = false;
+  state.adsLatched = false;
   state.ads = false;
   state.hp = 0;
   releasePlayerTrigger();
@@ -1679,6 +1683,8 @@ function endMatch(now = performance.now()) {
   if (!state.started || state.roundEnded) return;
   state.started = false;
   state.roundEnded = true;
+  state.adsHeld = false;
+  state.adsLatched = false;
   state.ads = false;
   releasePlayerTrigger();
   state.dashTimer = 0;
@@ -3031,9 +3037,14 @@ async function claimAimLedgerCredits() {
 /* ---------------------------------- inputs -------------------------------- */
 document.addEventListener('pointerdown', unlockGameAudio, { passive: true });
 document.addEventListener('keydown', unlockGameAudio);
+function refreshAds() {
+  state.ads = !!state.adsHeld || !!state.adsLatched;
+}
+
 document.addEventListener('keydown', (e) => {
   if (!state.started || state.dead || document.pointerLockElement !== canvas) return;
   keys.add(e.code);
+  if (e.code === 'KeyF' && !e.repeat) { state.adsLatched = !state.adsLatched; refreshAds(); }
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyE' && !e.repeat) startDash();
   if (e.code.startsWith('Digit')) {
@@ -3053,14 +3064,14 @@ document.addEventListener('mousemove', (e) => {
 
 document.addEventListener('mousedown', (e) => {
   if (!state.started || document.pointerLockElement !== canvas) return;
-  if (e.button === 2) { if (!state.dead) state.ads = true; return; }
+  if (e.button === 2) { if (!state.dead) { state.adsHeld = true; refreshAds(); } return; }
   if (e.button !== 0) return;
   state.shooting = true;
   if (!state.dead) updateFollowCamera(0);
   attemptFire(performance.now());
 });
 document.addEventListener('mouseup', (e) => {
-  if (e.button === 2) { state.ads = false; return; }
+  if (e.button === 2) { state.adsHeld = false; refreshAds(); return; }
   if (e.button === 0) releasePlayerTrigger();
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
