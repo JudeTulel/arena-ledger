@@ -175,6 +175,7 @@ const state = {
   bots: [],
   effects: [],
   projectiles: [],
+  spawnPool: null,
   grenades: [],
   grenadeReadyAt: 0,
   damageFlash: 0,
@@ -1046,6 +1047,50 @@ function frameLobbyPodium() {
 }
 
 /* ------------------------------- world setup ------------------------------ */
+// Spawn positions are derived from the map geometry: a grid over the bounds
+// with anything blocked (or within a stride of a wall/crate) removed. Picking
+// randomly from the survivors, far from everyone already standing, is what
+// stops a room full of players materialising on the same two squares.
+function spawnCandidates() {
+  if (state.spawnPool) return state.spawnPool;
+  const world = state.world;
+  const pts = [];
+  if (world) {
+    const b = world.bounds;
+    const step = 5;
+    for (let x = b.minX + 4; x <= b.maxX - 4; x += step) {
+      for (let z = b.minZ + 4; z <= b.maxZ - 4; z += step) {
+        const y = world.floorAt(x, z, -Infinity);
+        if (world.blocked(x, z, y + 0.05, 1.0, 1.8)) continue;
+        // Keep a stride of clearance so nobody spawns wedged against a wall.
+        if (world.blocked(x + 1.2, z, y + 0.05, 1.0, 1.8) || world.blocked(x - 1.2, z, y + 0.05, 1.0, 1.8) ||
+            world.blocked(x, z + 1.2, y + 0.05, 1.0, 1.8) || world.blocked(x, z - 1.2, y + 0.05, 1.0, 1.8)) continue;
+        pts.push(new THREE.Vector3(x, y, z));
+      }
+    }
+    for (const s of [...world.playerSpawns, ...world.botSpawns]) {
+      const y = world.floorAt(s.x, s.z, -Infinity);
+      pts.push(new THREE.Vector3(s.x, y, s.z));
+    }
+  }
+  state.spawnPool = pts;
+  return pts;
+}
+
+function pickSpawnSpot(occupied = [], minSpacing = 7) {
+  const pool = spawnCandidates();
+  if (!pool.length) return (state.world?.playerSpawns?.[0] || new THREE.Vector3(0, 0, 0)).clone();
+  const gap = (p) => {
+    let best = Infinity;
+    for (const o of occupied) best = Math.min(best, Math.hypot(o.x - p.x, o.z - p.z));
+    return best;
+  };
+  const clear = occupied.length ? pool.filter(p => gap(p) >= minSpacing) : pool;
+  if (clear.length) return clear[Math.floor(Math.random() * clear.length)].clone();
+  // The room is crowded: take the roomiest spot left.
+  return pool.reduce((best, p) => (gap(p) > gap(best) ? p : best), pool[0]).clone();
+}
+
 function resetPlayer() {
   const char = characterById(state.charId);
   state.maxHp = char.hp;
@@ -1063,8 +1108,10 @@ function resetPlayer() {
   state.slideSpeed = 0;
   state.dashTimer = 0;
   state.dashCooldown = 0;
-  const spawns = state.world.playerSpawns;
-  const sp = spawns[Math.floor(Math.random() * spawns.length)];
+  const occupied = [];
+  for (const bot of state.bots) if (!bot.dead) occupied.push(bot.group.position);
+  for (const remote of state.remotes.values()) if (!remote.dead) occupied.push(remote.group.position);
+  const sp = pickSpawnSpot(occupied);
   state.pos.set(sp.x, state.world.floorAt(sp.x, sp.z, -Infinity) + state.eyeHeight, sp.z);
   state.yaw = Math.atan2(sp.x, sp.z); // face the middle of the arena
   state.pitch = 0;
@@ -1154,8 +1201,14 @@ function chooseBotWaypoint(bot) {
 function spawnBots(count) {
   const spots = state.world.botSpawns.length ? state.world.botSpawns : [new THREE.Vector3(8, 0, 8)];
   const names = ['ROOK', 'VIPER', 'GHOST', 'ECHO', 'ONYX'];
+  // Spread the bots over the arena, each picked away from the player and the
+  // bots already placed, instead of walking them out of the same doorway.
+  const taken = [];
+  if (state.started) taken.push(new THREE.Vector3(state.pos.x, 0, state.pos.z));
+  for (const remote of state.remotes.values()) taken.push(remote.group.position);
   for (let i = 0; i < count; i++) {
-    const spot = spots[i % spots.length];
+    const spot = pickSpawnSpot(taken, 8);
+    taken.push(spot);
     const botWeapons = WEAPONS.filter((weapon) => weapon.modelAsset).map((weapon) => weapon.id);
     const botChar = CHARACTERS[i % CHARACTERS.length];
     const bot = createAvatar(names[i % names.length], botChar.color, 'bot', `bot-${i}`, botChar.hp,
@@ -1192,6 +1245,7 @@ function setupWorld(mapId) {
   state.remotes.forEach((r) => { stopEntitySounds(r); activeAvatars.delete(r); scene.remove(r.group); disposeObject(r.group); });
   state.remotes.clear();
   state.world = getMap(mapId).build(scene, { vfx });
+  state.spawnPool = null;
   resetPlayer();
   const character = characterById(state.charId);
   state.playerAvatar = createAvatar(state.callsign, character.color, 'local', myId, character.hp, state.weaponId);
@@ -2039,7 +2093,11 @@ function updateBots(dt, now) {
         bot.dead = false;
         bot.hp = bot.maxHp;
         bot.group.visible = true;
-        bot.group.position.copy(bot.spawn);
+        const occupied = state.bots.filter(other => other !== bot && !other.dead).map(other => other.group.position);
+        for (const remote of state.remotes.values()) if (!remote.dead) occupied.push(remote.group.position);
+        if (state.started) occupied.push(new THREE.Vector3(state.pos.x, 0, state.pos.z));
+        bot.group.position.copy(pickSpawnSpot(occupied, 8));
+        bot.spawn.copy(bot.group.position);
         chooseBotWaypoint(bot);
       }
       continue;
