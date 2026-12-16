@@ -10,7 +10,7 @@ import { createRewards } from './rewards.js?v=12';
 import { MAPS, getMap } from './maps.js?v=3';
 import { findWalkablePath } from './navigation.js';
 import {
-  DEFAULT_MIN_PLAYERS, MAX_ROOM_PLAYERS, MIN_ROOM_PLAYERS, QUEUE_PROTOCOL,
+  DEFAULT_MIN_PLAYERS, PUBLIC_QUEUE_SIZE, MAX_ROOM_PLAYERS, MIN_ROOM_PLAYERS, QUEUE_PROTOCOL,
   canStartMatch, countQueuePlayers, normalizeRoomCode, roomHostMap
 } from './queue.js';
 import {
@@ -164,6 +164,8 @@ const state = {
   roomId: 'arena-demo',
   roomCode: '',
   queueType: '',
+  quickRoom: '',
+  quickStartedAt: 0,
   minPlayers: DEFAULT_MIN_PLAYERS,
   roomPlayerCount: 1,
   waitingRoom: false,
@@ -2167,6 +2169,8 @@ function returnToLobby() {
   state.roomCode = '';
   state.queueType = '';
   state.roomId = 'arena-demo';
+  state.quickRoom = '';
+  state.quickStartedAt = 0;
   state.minPlayers = DEFAULT_MIN_PLAYERS;
   state.roomPlayerCount = 1;
   state.waitingRoom = false;
@@ -2670,9 +2674,24 @@ function broadcastState(now, force = false) {
       rewardDeaths: rewardRound && state.roundEnded ? rewardRound.deaths : undefined,
       reloading: state.reloading > 0, crouching: state.crouching,
       ammo: state.ammo, reserve: state.reserve, combo: state.combo,
+      quickRoom: state.quickRoom || undefined,
+      quickStartedAt: state.quickStartedAt || undefined,
       kills: state.kills, deaths: state.deaths, charId: state.charId
     });
   } catch (err) { /* networking is optional */ }
+}
+
+// The overflow room a Quick Play host points newcomers at once its own room
+// is taken by a match in progress.
+function nextQuickRoomId() {
+  const alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(4);
+  if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return 'arena-ledger-ffa-' + Array.from(bytes, (value) => alphabet[value % alphabet.length]).join('');
 }
 
 function randomRoomCode() {
@@ -2718,8 +2737,8 @@ function updateQueueUI(count) {
 
   if (state.queueing) {
     if (publicQueue) {
-      $('queue-status').textContent = `PUBLIC MATCHMAKING · ${visibleCount} / ${minimum}`;
-      $('queue-detail').textContent = `Starts automatically with ${minimum} players.`;
+      $('queue-status').textContent = `QUICK PLAY · ${visibleCount} / ${minimum}`;
+      $('queue-detail').textContent = `Room open — the match starts automatically when ${minimum} players are in.`;
     } else {
       $('queue-status').textContent = `ROOM OPEN · ${visibleCount} / ${minimum}`;
       $('queue-detail').textContent = '';
@@ -2909,13 +2928,23 @@ function refreshQueue() {
   if (!localIsHost && sharedMap && sharedMap !== state.mapId) {
     selectArena(sharedMap);
   }
-  const count = countQueuePlayers(state.remoteStates, myId);
+  const count = state.queueType === 'public'
+    ? countQueuePlayers(state.remoteStates.filter((player) => player && player.queueing && !player.inMatch), myId)
+    : countQueuePlayers(state.remoteStates, myId);
   updateQueueUI(count);
-  if (state.queueType === 'public' && canStartMatch(count, DEFAULT_MIN_PLAYERS)) {
-    beginMatch(true);
+  if (state.queueType === 'public') {
+    let filling = count;
+    if (filling < PUBLIC_QUEUE_SIZE) {
+      const graceHost = state.remoteStates.find((player) => player && player.roomHost && player.inMatch && !player.queueing
+        && Number(player.quickStartedAt) && Date.now() - Number(player.quickStartedAt) < 8000);
+      if (graceHost) filling += 1;
+    }
+    if (canStartMatch(filling, PUBLIC_QUEUE_SIZE)) {
+      if (localIsHost && !state.quickRoom) state.quickRoom = nextQuickRoomId();
+      beginMatch(true);
+    }
     return;
   }
-  if (state.queueType === 'public') return;
   // Paid rooms stage as soon as the peer link is up; the host decides when to start.
   if (state.queueType === 'paid' || count >= state.minPlayers) enterWaitingRoom();
   if (state.waitingRoom) updateWaitingRoomUI(count);
@@ -2940,6 +2969,8 @@ function cancelQueue(message = 'ROOM LEFT', detail = 'Host a room or enter a fiv
   state.roomCode = '';
   state.queueType = '';
   state.roomId = 'arena-demo';
+  state.quickRoom = '';
+  state.quickStartedAt = 0;
   state.minPlayers = Number($('room-min-players').value) || DEFAULT_MIN_PLAYERS;
   state.roomPlayerCount = 1;
   state.waitingRoom = false;
@@ -2954,7 +2985,7 @@ function cancelQueue(message = 'ROOM LEFT', detail = 'Host a room or enter a fiv
   $('queue-detail').textContent = detail;
 }
 
-async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID = '') {
+async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID = '', quickId = '', hop = 0) {
   if (state.started || state.roundEnded) return false;
   if (state.queueing) cancelQueue('SWITCHING ROOMS');
   const net = window.ArenaNet;
@@ -2970,8 +3001,10 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   const publicQueue = mode === 'auto';
   state.roomCode = publicQueue ? '' : code;
   state.queueType = publicQueue ? 'public' : (rewardID ? 'paid' : 'private');
-  state.roomId = rewardID ? `arena-rewards-${rewardID}` : publicQueue ? 'arena-ledger-ffa' : `arena-${code.toLowerCase()}`;
-  state.minPlayers = mode === 'host' ? minimum : DEFAULT_MIN_PLAYERS;
+  state.roomId = rewardID ? `arena-rewards-${rewardID}` : publicQueue ? (quickId || 'arena-ledger-ffa') : `arena-${code.toLowerCase()}`;
+  state.quickRoom = '';
+  state.quickStartedAt = 0;
+  state.minPlayers = publicQueue ? PUBLIC_QUEUE_SIZE : mode === 'host' ? minimum : DEFAULT_MIN_PLAYERS;
   state.queueing = true;
   state.onlineMatch = true;
   state.netReady = false;
@@ -2984,11 +3017,23 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   $('lobby-shell').classList.remove('hidden');
   $('waiting-room-screen').classList.add('hidden');
   $('queue-status').textContent = publicQueue ? 'CONNECTING TO PUBLIC MATCHMAKING…' : mode === 'host' ? 'CREATING ROOM…' : 'JOINING ROOM…';
-  $('queue-detail').textContent = publicQueue ? 'Connecting to the shared three-player FFA queue…' : `Connecting to room ${code}.`;
+  $('queue-detail').textContent = publicQueue ? 'Opening the quick-play room…' : `Connecting to room ${code}.`;
   updateQueueUI(1);
   state.netUnsubState = typeof net.onState === 'function'
     ? net.onState((players) => {
       state.remoteStates = Array.isArray(players) ? players : [];
+      if (publicQueue) {
+        // A host that is already mid-match keeps the shared room id held; its
+        // state points newcomers at the overflow room that is open for a new game.
+        const busyHost = state.remoteStates.find((player) => player && player.roomHost && player.inMatch && !player.queueing);
+        if (busyHost) {
+          const justStarted = Number(busyHost.quickStartedAt) && Date.now() - Number(busyHost.quickStartedAt) < 8000;
+          if (!justStarted && busyHost.quickRoom && busyHost.quickRoom !== state.roomId && hop < 4) {
+            connectToRoom('', 'auto', PUBLIC_QUEUE_SIZE, '', busyHost.quickRoom, hop + 1).catch(() => {});
+            return;
+          }
+        }
+      }
       boardFromRemotes();
       if (rewardRound) {
         for (const player of state.remoteStates) {
@@ -3295,6 +3340,7 @@ function beginMatch(online) {
   state.queueing = false;
   state.waitingRoom = false;
   if (online) state.roomStarted = true;
+  if (state.queueType === 'public') state.quickStartedAt = Date.now();
   state.onlineMatch = !!online;
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
   state.matchId = 'arena-' + Date.now().toString(36);
