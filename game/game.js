@@ -177,6 +177,7 @@ const state = {
   projectiles: [],
   spawnPool: null,
   grenades: [],
+  grenadeCook: null,
   grenadeReadyAt: 0,
   damageFlash: 0,
   hitMarker: 0,
@@ -878,7 +879,7 @@ async function loadSoldierModel() {
   const assets = modelAssets();
   await Promise.all(assets.map(async (asset) => {
     try {
-      const gltf = await new GLTFLoader().loadAsync(`./models/${asset}?v=5`);
+      const gltf = await new GLTFLoader().loadAsync(`./models/${asset}?v=6`);
       const clips = {};
       for (const clip of gltf.animations) {
         const inPlace = clip.clone();
@@ -1229,6 +1230,7 @@ function spawnBots(count) {
 }
 
 function setupWorld(mapId) {
+  cancelGrenadeCook();
   clearProjectiles();
   clearGrenades();
   vfx.clear();
@@ -1550,14 +1552,17 @@ function applyHit(ent, damage, weapon, point) {
 // blast using the same effects pipeline as the launcher's rounds.
 const GRENADE = {
   fuse: 2.3,          // seconds from release to detonation
-  speed: 15.5,        // forward launch speed (m/s)
-  lift: 5.8,          // upward component of the launch
+  speed: 11.5,        // forward launch speed (m/s)
+  lift: 4.8,          // upward component of the launch
   gravity: 16,        // m/s^2
   radius: 7.5,        // blast radius (m)
   damage: 220,        // at the centre; falls to 35% at the rim
   minFalloff: 0.35,
   cooldown: 3000,     // ms between throws
   size: 0.13,
+  holdFrame: 51,      // clip frame the wind-up freezes on while G is held
+  holdTime: 51 / 30,  // 1.7 s of clip time (Blender frame N lands at t = N/30 in the GLB)
+  releaseRate: 1.6,   // playback rate after release keeps the follow-through snappy
 };
 
 function clearGrenades() {
@@ -1569,11 +1574,73 @@ function clearGrenades() {
   state.grenades.length = 0;
 }
 
-function throwGrenade(now = performance.now()) {
-  if (!state.started || !state.world || state.dead || state.roundEnded) return false;
-  if (now < state.grenadeReadyAt) return false;
-  state.grenadeReadyAt = now + GRENADE.cooldown;
+function cancelGrenadeCook() {
+  const cook = state.grenadeCook;
+  state.grenadeCook = null;
+  if (cook && cook.action) cook.action.paused = false;
+}
 
+// Hold G to wind up the throw: the toss clip plays to frame 51 and freezes
+// there for as long as the key is down. Releasing lets the clip play out and
+// the grenade leaves the hand on its last frame (updateGrenadeCook).
+function startGrenadeCook(now = performance.now()) {
+  if (!state.started || !state.world || state.dead || state.roundEnded) return false;
+  if (state.grenadeCook) return true;
+  if (now < state.grenadeReadyAt) return false;
+  const avatar = state.playerAvatar;
+  if (!avatar) return false;
+  playClip(avatar, 'toss');
+  const action = avatar.anim.current;
+  if (!action) return false;
+  action.paused = false;
+  action.timeScale = 1;
+  state.grenadeCook = { action, phase: 'windup', holdTime: GRENADE.holdTime, dur: action.getClip().duration };
+  return true;
+}
+
+function releaseGrenadeCook() {
+  const cook = state.grenadeCook;
+  if (!cook) return false;
+  if (cook.phase === 'held' || cook.phase === 'windup') {
+    cook.action.paused = false;
+    cook.action.timeScale = GRENADE.releaseRate;
+    cook.phase = 'release';
+  }
+  return true;
+}
+
+function updateGrenadeCook() {
+  const cook = state.grenadeCook;
+  if (!cook) return;
+  const anim = state.playerAvatar?.anim;
+  const action = cook.action;
+  if (!anim || anim.current !== action) {
+    // The mixer clears `current` when the clip finishes, but a hit reaction
+    // also replaces it mid-clip. Only a clip that reached its end throws.
+    if (cook.phase === 'release' && action.time >= cook.dur - 0.05) finishGrenadeThrow();
+    else cancelGrenadeCook();
+    return;
+  }
+  if (cook.phase === 'windup') {
+    if (action.time >= cook.holdTime) {
+      action.time = cook.holdTime;
+      action.paused = true;
+      cook.phase = 'held';
+    }
+  } else if (cook.phase === 'release') {
+    if (action.time >= cook.dur - 0.02) finishGrenadeThrow();
+  }
+}
+
+function finishGrenadeThrow() {
+  const cook = state.grenadeCook;
+  state.grenadeCook = null;
+  if (cook && cook.action) cook.action.paused = false;
+  state.grenadeReadyAt = performance.now() + GRENADE.cooldown;
+  spawnGrenade();
+}
+
+function spawnGrenade() {
   camera.updateMatrixWorld();
   const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   // Release from just in front of the chest so the arc clears the player's own body.
@@ -1602,14 +1669,8 @@ function throwGrenade(now = performance.now()) {
     owner: myId,
   });
 
-  if (state.playerAvatar) {
-    playClip(state.playerAvatar, 'toss');
-    // The source clip has a long wind-up (3.2 s); 1.5x reads as a throw.
-    if (state.playerAvatar.anim?.current) state.playerAvatar.anim.current.timeScale = 1.5;
-  }
   playSound('reload', state.playerAvatar, 0.5);
   addFeed('GRENADE OUT', 'gold');
-  return true;
 }
 
 function updateGrenades(dt) {
@@ -1835,6 +1896,7 @@ function topUpForRespawn() {
 
 function killPlayer() {
   if (state.dead) return;
+  cancelGrenadeCook();
   if (rewardRound) rewardRound.deaths++;
   state.deaths++;
   boardEntry(myId, state.callsign, state.charId).deaths = state.deaths;
@@ -1872,6 +1934,7 @@ function completeRespawn() {
 
 function endMatch(now = performance.now()) {
   if (!state.started || state.roundEnded) return;
+  cancelGrenadeCook();
   state.started = false;
   state.roundEnded = true;
   state.adsHeld = false;
@@ -1918,6 +1981,7 @@ function returnToLobby() {
   rewardRound = null;
   vfx.clear();
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
+  cancelGrenadeCook();
   for (const avatar of activeAvatars) stopEntitySounds(avatar);
   clearProjectiles();
   clearGrenades();
@@ -3241,7 +3305,7 @@ document.addEventListener('keydown', (e) => {
   if (!state.started || state.dead || document.pointerLockElement !== canvas) return;
   keys.add(e.code);
   if (e.code === 'KeyF' && !e.repeat) { state.adsLatched = !state.adsLatched; refreshAds(); }
-  if (e.code === 'KeyG' && !e.repeat) throwGrenade();
+  if (e.code === 'KeyG' && !e.repeat) startGrenadeCook();
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyE' && !e.repeat) startDash();
   if (e.code.startsWith('Digit')) {
@@ -3250,7 +3314,10 @@ document.addEventListener('keydown', (e) => {
     if (unlocked[index]) selectWeapon(unlocked[index].id);
   }
 });
-document.addEventListener('keyup', (e) => keys.delete(e.code));
+document.addEventListener('keyup', (e) => {
+  keys.delete(e.code);
+  if (e.code === 'KeyG') releaseGrenadeCook();
+});
 
 document.addEventListener('mousemove', (e) => {
   if (!state.started || state.dead || document.pointerLockElement !== canvas) return;
@@ -3384,6 +3451,7 @@ function frame(now) {
     updateBots(dt, now);
     syncRemotes(dt, now);
     updateProjectiles(dt);
+    updateGrenadeCook();
     updateGrenades(dt);
     updateEffects(dt);
     if (state.playerAvatar?.anim) {
