@@ -69,6 +69,40 @@
     return (global && global.Peer) || (typeof window !== 'undefined' && window.Peer) || null;
   }
 
+
+  // Self-hosted signalling (PeerServer on the VPS) + TURN relay. The game
+  // falls back to the public PeerJS cloud when the relay cannot be reached.
+  var RELAY = { host: '84-12-107-131.sslip.io', port: 443, path: '/peerjs', secure: true, key: 'arena' };
+  var RELAY_ICE = [{
+    urls: ['turn:84-12-107-131.sslip.io:3478?transport=udp', 'turn:84-12-107-131.sslip.io:3478?transport=tcp',
+           'turns:84-12-107-131.sslip.io:5349?transport=tcp'],
+    username: 'arena',
+    credential: 'lusfNI7g6VnQt2KTG37G14vHYjk8'
+  }, { urls: 'stun:84-12-107-131.sslip.io:3478' }];
+  var useRelay = true;
+  function probeRelay() {
+    if (typeof fetch !== 'function') { useRelay = false; return; }
+    var url = 'https://' + RELAY.host + RELAY.path + '/' + RELAY.key + '/id';
+    fetch(url, { mode: 'cors', cache: 'no-store' })
+      .then(function (r) { if (!r.ok) useRelay = false; })
+      .catch(function () { useRelay = false; });
+  }
+  probeRelay();
+  function createPeer(id) {
+    var Peer = getPeerCtor();
+    if (!Peer) return null;
+    if (!useRelay) return id ? new Peer(id) : new Peer();
+    var opts = { host: RELAY.host, port: RELAY.port, path: RELAY.path, secure: RELAY.secure, key: RELAY.key,
+      config: { iceServers: RELAY_ICE, iceCandidatePoolSize: 4 } };
+    var p = id ? new Peer(id, opts) : new Peer(opts);
+    p.on('error', function (err) {
+      var t = err && err.type;
+      // Server unreachable: remember it and let the reconnect loop use the cloud.
+      if (t === 'socket-error' || t === 'server-error' || t === 'socket-closed' || t === 'network') useRelay = false;
+    });
+    return p;
+  }
+
   function makeHostId(room) {
     var clean = String(room == null ? 'default' : room).replace(/[^a-zA-Z0-9_-]/g, '_');
     return 'arena_' + clean;
@@ -261,7 +295,7 @@
   function becomeGuest(finish) {
     var Peer = getPeerCtor();
     if (peer) { try { peer.destroy(); } catch (e) {} }
-    peer = new Peer(); // random id
+    peer = createPeer(); // random id
     var settled = false;
     function done(ok) {
       if (settled) return;
@@ -327,7 +361,7 @@
         return;
       }
 
-      peer = new Peer(hostId); // attempt to claim the deterministic host id
+      peer = createPeer(hostId); // attempt to claim the deterministic host id
       peer.on('open', function (id) {
         isHost = true;
         if (!localId) localId = id;
