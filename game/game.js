@@ -129,6 +129,8 @@ const state = {
   pitch: 0,
   pos: new THREE.Vector3(0, EYE, 20),
   thirdPerson: true,
+  ads: false,
+  adsAmount: 0,
   playerAvatar: null,
   playerSpeed: 0,
   eyeHeight: EYE,
@@ -1076,12 +1078,22 @@ function clampViewPitch(pitch) {
 
 function updateFollowCamera(dt, snap = false) {
   camera.rotation.set(state.pitch, state.yaw, 0);
+  const ads = state.adsAmount || 0;
+  const weapon = weaponById(state.weaponId);
+  const baseFov = 76;
+  const adsFov = weapon.id === 'sniper' ? 20 : 50;
+  const fov = baseFov + (adsFov - baseFov) * ads;
+  if (Math.abs(camera.fov - fov) > 0.05) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
   if (state.thirdPerson && state.world) {
     const { bounds, colliders, groundHeight } = state.world;
     const offset = followRay.direction;
     // Rotate the boom in pitch and yaw while keeping the shoulder offset lateral.
-    offset.set(1.15, 0, 4.5).applyEuler(camera.rotation);
-    offset.y += 0.65;
+    // Aiming tightens the shoulder offset and pulls the camera toward the head.
+    offset.set(1.15 - 0.72 * ads, 0, 4.5 - 2.75 * ads).applyEuler(camera.rotation);
+    offset.y += 0.65 - 0.45 * ads;
     let permittedDistance = offset.length();
     offset.normalize();
     followRay.origin.copy(state.pos);
@@ -1109,7 +1121,8 @@ function updateFollowCamera(dt, snap = false) {
   } else {
     camera.position.copy(state.pos);
   }
-  if (state.playerAvatar) state.playerAvatar.group.visible = state.thirdPerson && followDistance > 1.35;
+  // While aiming, the head would sit between the camera and the crosshair.
+  if (state.playerAvatar) state.playerAvatar.group.visible = state.thirdPerson && followDistance > 1.35 && ads < 0.5;
 }
 
 function setBotDestination(bot, target) {
@@ -1495,9 +1508,10 @@ function attemptFire(now) {
   const from = muzzleWorld();
 
   for (let pellet = 0; pellet < (w.pellets || 1); pellet++) {
+    const spread = w.spread * (1 - 0.8 * (state.adsAmount || 0));
     const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(q)
-      .addScaledVector(right, (Math.random() - 0.5) * 2 * w.spread)
-      .addScaledVector(up, (Math.random() - 0.5) * 2 * w.spread)
+      .addScaledVector(right, (Math.random() - 0.5) * 2 * spread)
+      .addScaledVector(up, (Math.random() - 0.5) * 2 * spread)
       .normalize();
     raycaster.set(origin, dir);
     raycaster.far = w.range;
@@ -1636,6 +1650,7 @@ function killPlayer() {
   state.tokens = applyTokenDelta(state.tokens, -TOKEN_LOSS_PER_DEATH);
   saveDemoTokens();
   state.dead = true;
+  state.ads = false;
   state.hp = 0;
   releasePlayerTrigger();
   playSound('deathSound', state.playerAvatar, 0.9);
@@ -1664,6 +1679,7 @@ function endMatch(now = performance.now()) {
   if (!state.started || state.roundEnded) return;
   state.started = false;
   state.roundEnded = true;
+  state.ads = false;
   releasePlayerTrigger();
   state.dashTimer = 0;
   state.slideTimer = 0;
@@ -1786,7 +1802,7 @@ function updatePlayer(dt, now) {
   state.pos.y = Math.max(standFloor, feetBeforeStance) + state.eyeHeight;
   const forwardInput = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
   const strafeInput = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-  const speed = char.speed;
+  const speed = char.speed * (1 - 0.4 * (state.adsAmount || 0));
 
   const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
@@ -2845,15 +2861,6 @@ function beginMatch(online) {
   updateHUD();
 }
 
-function toggleCameraMode() {
-  state.thirdPerson = !state.thirdPerson;
-  state.pitch = clampViewPitch(state.pitch);
-  updateFollowCamera(0, true);
-  $('hud-camera').textContent = state.thirdPerson ? 'THIRD PERSON' : 'FIRST PERSON';
-  if (viewModel) viewModel.visible = !state.thirdPerson;
-  addFeed(state.thirdPerson ? 'THIRD-PERSON FOLLOW' : 'FIRST-PERSON VIEW');
-}
-
 function startPractice() {
   if (state.queueing) cancelQueue('PRACTICE MODE');
   state.roomId = 'local-practice';
@@ -3029,7 +3036,6 @@ document.addEventListener('keydown', (e) => {
   keys.add(e.code);
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyE' && !e.repeat) startDash();
-  if (e.code === 'KeyV' && !e.repeat) toggleCameraMode();
   if (e.code.startsWith('Digit')) {
     const index = Number(e.code.slice(5)) - 1;
     const unlocked = WEAPONS.filter((w) => w.level <= state.level);
@@ -3040,18 +3046,24 @@ document.addEventListener('keyup', (e) => keys.delete(e.code));
 
 document.addEventListener('mousemove', (e) => {
   if (!state.started || state.dead || document.pointerLockElement !== canvas) return;
-  state.yaw -= e.movementX * 0.0021;
-  state.pitch = clampViewPitch(state.pitch - e.movementY * 0.0021);
+  const sens = 0.0021 * (camera.fov / 76);
+  state.yaw -= e.movementX * sens;
+  state.pitch = clampViewPitch(state.pitch - e.movementY * sens);
 });
 
 document.addEventListener('mousedown', (e) => {
-  if (!state.started || e.button !== 0) return;
-  if (document.pointerLockElement !== canvas) return;
+  if (!state.started || document.pointerLockElement !== canvas) return;
+  if (e.button === 2) { if (!state.dead) state.ads = true; return; }
+  if (e.button !== 0) return;
   state.shooting = true;
   if (!state.dead) updateFollowCamera(0);
   attemptFire(performance.now());
 });
-document.addEventListener('mouseup', (e) => { if (e.button === 0) releasePlayerTrigger(); });
+document.addEventListener('mouseup', (e) => {
+  if (e.button === 2) { state.ads = false; return; }
+  if (e.button === 0) releasePlayerTrigger();
+});
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 document.addEventListener('pointerlockchange', () => {
   if (!state.started) return;
@@ -3191,8 +3203,14 @@ function frame(now) {
     }
   }
 
+  state.adsAmount = THREE.MathUtils.damp(state.adsAmount || 0, state.ads && state.started && !state.dead ? 1 : 0, 12, dt);
   state.recoil = Math.max(0, state.recoil - dt * 7);
   state.muzzle = Math.max(0, state.muzzle - dt * 10);
+  const scoped = state.adsAmount > 0.55 && weaponById(state.weaponId).id === 'sniper' && state.started && !state.dead;
+  if (viewModel) viewModel.visible = state.adsAmount > 0.45 && !scoped;
+  const scope = document.getElementById('scope-overlay');
+  if (scope) scope.classList.toggle('hidden', !scoped);
+  document.body.classList.toggle('scoped', scoped);
   if (viewModel) {
     viewModel.position.z = -0.56 + state.recoil * 0.13;
     viewModel.position.y = -0.25 - state.recoil * 0.03;
@@ -3286,5 +3304,5 @@ if (inviteCode) {
 initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, toggleCameraMode, vfx, rewards };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards };
 requestAnimationFrame(frame);
