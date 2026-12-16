@@ -300,7 +300,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   /* ----------------------------- settlement view --------------------------- */
 
   const callsigns = new Map();
-  const settlement = { timer: null, ticker: null, deadline: 0, id: '', onDone: null, busy: false };
+  const settlement = { timer: null, ticker: null, deadline: 0, id: '', onDone: null, busy: false, closing: false };
 
   function settlementEl(id) { return document.getElementById(id); }
 
@@ -333,9 +333,9 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     const pool = (list.prizePool || 0) + (list.boost || 0);
     const payouts = prizeSplit(pool);
     const ranked = list.roster.map((wallet, index) => {
-      const score = scores.get(wallet) || { kills: 0, deaths: 0 };
-      return { wallet, index, kills: score.kills, deaths: score.deaths };
-    }).sort((a, b) => b.kills - a.kills || a.index - b.index);
+      const score = scores.get(wallet);
+      return { wallet, index, kills: score ? score.kills : null, deaths: score ? score.deaths : null };
+    }).sort((a, b) => (b.kills ?? -1) - (a.kills ?? -1) || a.index - b.index);
     const me = String(account || '').toLowerCase();
     return {
       pool,
@@ -352,9 +352,11 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
 
   function closeSettlement(returnToLobby = false) {
     clearTimeout(settlement.timer);
+    clearInterval(settlement.timer);
     clearInterval(settlement.ticker);
     settlement.timer = null;
     settlement.ticker = null;
+    settlement.closing = false;
     settlementEl('settlement-overlay').classList.add('hidden');
     settlement.id = '';
     const done = settlement.onDone;
@@ -380,9 +382,10 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       wallet.className = 'wallet';
       wallet.textContent = shortAddress(row.wallet);
       who.append(name, wallet);
-      tr.insertCell().textContent = row.kills;
-      tr.insertCell().textContent = row.deaths;
-      tr.insertCell().textContent = (row.kills / Math.max(1, row.deaths)).toFixed(2);
+      tr.insertCell().textContent = row.kills === null ? '—' : row.kills;
+      tr.insertCell().textContent = row.deaths === null ? '—' : row.deaths;
+      tr.insertCell().textContent = row.kills === null || row.deaths === null
+        ? '—' : (row.kills / Math.max(1, row.deaths)).toFixed(2);
       const pay = tr.insertCell();
       pay.className = 'payout';
       pay.textContent = formatGnot(row.payout);
@@ -410,6 +413,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     settlementEl('settlement-dispute').disabled = list.closed || !!mine;
     settlementEl('settlement-claim').classList.toggle('hidden', !list.closed);
     renderTable(scoreTable() || localTable());
+    return rows;
   }
 
   async function readBallots(id) {
@@ -438,7 +442,17 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       const list = await load(settlement.id);
       const account = window.ArenaWallet.getAddress();
       if (account) rememberCallsign(account, window.ArenaGame?.state?.callsign);
-      drawSettlement(list, await readBallots(settlement.id), account);
+      const rows = drawSettlement(list, await readBallots(settlement.id), account);
+      const allVoted = rows.length > 0 && rows.every((row) => !!row.signature);
+      if (!settlement.closing && (allVoted || list.closed)) {
+        // Everyone has signed (or a majority already settled it): nothing left to wait for.
+        settlement.closing = true;
+        clearInterval(settlement.timer);
+        settlement.timer = setTimeout(() => {
+          settlement.closing = false;
+          closeSettlement(true);
+        }, 1400);
+      }
     } catch (error) {
       settlementEl('settlement-status').textContent = error.message || String(error);
     } finally {
@@ -467,7 +481,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     settlement.onDone = options.onDone || null;
     settlementEl('settlement-overlay').classList.remove('hidden');
     settlementEl('settlement-status').textContent = 'Loading match result…';
-    startSettlementClock(options.seconds || 28);
+    startSettlementClock(options.seconds || 90);
     await refreshSettlement();
     clearInterval(settlement.timer);
     settlement.timer = setInterval(() => refreshSettlement(), 2000);

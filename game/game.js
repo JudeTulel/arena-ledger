@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=11';
+import { createRewards } from './rewards.js?v=12';
 import { MAPS, getMap } from './maps.js?v=3';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -2132,7 +2132,7 @@ function endMatch(now = performance.now()) {
     rewards.rememberCallsign(rewardRound.account, state.callsign);
     broadcastState(now, true);
     $('match-end-overlay').classList.add('hidden');
-    rewards.openSettlement(rewardRound.id, { seconds: 28, onDone: () => returnToLobby() })
+    rewards.openSettlement(rewardRound.id, { seconds: 90, onDone: () => returnToLobby() })
       .catch((error) => console.error('settlement', error));
     return;
   }
