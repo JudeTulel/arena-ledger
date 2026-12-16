@@ -204,13 +204,27 @@ const activeSounds = new WeakMap();
 const cleanedSounds = new WeakSet();
 let playerFireSound = null;
 let playerFireSoundEntity = null;
+let playerFireSoundName = 'rapidFire';
 const SOUND_FILES = {
   ouch: 'ouch.mp3',
   singleShot: 'singleShot.mp3',
   rapidFire: 'rapidFire.mp3',
   deathSound: 'deathSound.mp3',
-  reload: 'reload.mp3'
+  reload: 'reload.mp3',
+  explosion: 'explosion.mp3',
+  rpgShoot: 'rpgShoot.mp3',
+  sniper: 'sniper.mp3',
+  smg: 'smg.mp3'
 };
+
+// Fire sound per weapon. Auto weapons loop their clip while the trigger is
+// held; everything else fires a one-shot. The SMG clip is a short burst, so
+// it loops like rapidFire instead of using the generic automatic sample.
+const WEAPON_FIRE_SOUND = { smg: 'smg', sniper: 'sniper', launcher: 'rpgShoot' };
+function weaponFireSound(weapon) {
+  if (!weapon) return 'singleShot';
+  return WEAPON_FIRE_SOUND[weapon.id] || (weapon.auto ? 'rapidFire' : 'singleShot');
+}
 
 function unlockGameAudio() {
   const context = audioListener.context;
@@ -245,7 +259,7 @@ function playSound(name, entity, volume = 0.7, loop = false) {
     sameSound = new Set();
     entitySounds.set(name, sameSound);
   }
-  if (name === 'rapidFire' && Array.from(sameSound).some((sound) => sound.isPlaying)) return;
+  if ((name === 'rapidFire' || name === 'smg') && Array.from(sameSound).some((sound) => sound.isPlaying)) return;
 
   const sound = new THREE.PositionalAudio(audioListener);
   sound.setBuffer(buffer);
@@ -287,15 +301,35 @@ function cleanupSound(sound, entity, name) {
   }
 }
 
-function startPlayerFireSound() {
+// One-shot positional sound that has no entity of its own: explosions, impacts.
+function playSoundAt(name, point, volume = 0.9) {
+  const buffer = audioBuffers.get(name);
+  if (!buffer || !point) return null;
+  unlockGameAudio();
+  const host = new THREE.Object3D();
+  host.position.copy(point);
+  scene.add(host);
+  const entity = { id: 'sfx-' + name, group: host };
+  const sound = playSound(name, entity, volume);
+  if (!sound) { scene.remove(host); return null; }
+  setTimeout(() => {
+    scene.remove(host);
+    cleanupSound(sound, entity, name);
+  }, Math.min(8000, (buffer.duration || 2) * 1000 + 400));
+  return sound;
+}
+
+function startPlayerFireSound(weapon) {
+  const name = weaponFireSound(weapon);
   if (playerFireSound?.isPlaying) return;
   if (playerFireSound) stopPlayerFireSound();
   const entity = state.playerAvatar;
   if (!entity) return;
-  const sound = playSound('rapidFire', entity, 0.62, true);
+  const sound = playSound(name, entity, 0.62, true);
   if (sound) {
     playerFireSound = sound;
     playerFireSoundEntity = entity;
+    playerFireSoundName = name;
   }
 }
 
@@ -306,7 +340,7 @@ function stopPlayerFireSound() {
   playerFireSound = null;
   playerFireSoundEntity = null;
   if (sound.isPlaying) sound.stop();
-  cleanupSound(sound, entity, 'rapidFire');
+  cleanupSound(sound, entity, playerFireSoundName);
 }
 
 function releasePlayerTrigger() {
@@ -1328,6 +1362,7 @@ function spawnImpact(point, color) {
 
 function spawnExplosion(point, color) {
   vfx.explosion(point, color);
+  playSoundAt('explosion', point, 0.95);
 }
 
 function avatarMuzzleWorld(entity) {
@@ -1669,7 +1704,6 @@ function spawnGrenade() {
     owner: myId,
   });
 
-  playSound('reload', state.playerAvatar, 0.5);
   addFeed('GRENADE OUT', 'gold');
 }
 
@@ -1717,6 +1751,7 @@ function detonateGrenade(g, index) {
 
   const weapon = { id: 'grenade', name: 'GRENADE', color: 0xffa657, damage: GRENADE.damage, splash: GRENADE.radius, minFalloff: GRENADE.minFalloff };
   vfx.explosion(point, weapon.color);
+  playSoundAt('explosion', point, 1.0);
 
   let killed = 0;
   for (const ent of [...state.bots, ...state.remotes.values()]) {
@@ -1737,7 +1772,6 @@ function detonateGrenade(g, index) {
   }
   if (killed > 1) vfx.skull(point, 1.25);
   addFeed(killed ? `GRENADE ▸ ${killed} DOWN` : 'GRENADE DETONATED', killed ? 'gold' : '');
-  if (state.playerAvatar) playSound('reload', state.playerAvatar, 0.3);
 }
 
 function attemptFire(now) {
@@ -1750,8 +1784,8 @@ function attemptFire(now) {
   state.shotSeq++;
   state.recoil = 1;
   state.muzzle = 1;
-  if (w.auto) startPlayerFireSound();
-  else playSound('singleShot', state.playerAvatar, 0.78);
+  if (w.auto) startPlayerFireSound(w);
+  else playSound(weaponFireSound(w), state.playerAvatar, 0.78);
   if (state.playerAvatar) playClip(state.playerAvatar, state.playerSpeed > 0.1 ? 'shootwalk' : 'shoot');
 
   const origin = camera.position.clone();
@@ -2218,7 +2252,7 @@ function updateBots(dt, now) {
         bot.nextShot = now + 2600 + Math.random() * 2200;
         playClip(bot, horizontalSpeed > 0.1 && bot.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
         const weapon = weaponById(bot.weaponId);
-        playSound(weapon.auto ? 'rapidFire' : 'singleShot', bot, weapon.auto ? 0.48 : 0.65);
+        playSound(weaponFireSound(weapon), bot, weapon.auto ? 0.48 : 0.65);
         const from = avatarMuzzleWorld(bot);
         const baseDirection = targetPosition.clone().sub(from).normalize();
         const damage = Math.max(3, Math.round(weapon.damage * 0.25));
@@ -2271,7 +2305,7 @@ function syncRemotes(dt, now) {
       const shotSeq = Number(s.shotSeq) || 0;
       if (shotSeq > (remote.lastRemoteShotSeq ?? shotSeq)) {
         const weapon = weaponById(s.weapon || remote.weaponId);
-        playSound(weapon.auto ? 'rapidFire' : 'singleShot', remote, weapon.auto ? 0.5 : 0.68);
+        playSound(weaponFireSound(weapon), remote, weapon.auto ? 0.5 : 0.68);
       }
       remote.lastRemoteShotSeq = shotSeq;
       const hitSeq = Number(s.hitSeq) || 0;
