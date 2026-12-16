@@ -115,6 +115,8 @@ const state = {
   level: 1,
   xp: 0,
   kills: 0,
+  deaths: 0,
+  board: {},
   hp: 100,
   maxHp: 100,
   ammo: 12,
@@ -1531,6 +1533,51 @@ function showRewardToast(text) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 1550);
 }
 
+function boardEntry(id, name, charId) {
+  if (!id) return null;
+  let entry = state.board[id];
+  if (!entry) entry = state.board[id] = { id, name: name || 'PLAYER', charId: charId || 'marine', kills: 0, deaths: 0 };
+  if (name) entry.name = name;
+  if (charId) entry.charId = charId;
+  return entry;
+}
+
+function resetBoard() {
+  state.board = {};
+  state.deaths = 0;
+  boardEntry(myId, state.callsign, state.charId);
+}
+
+function boardFromRemotes() {
+  for (const p of state.remoteStates) {
+    if (!p || !p.id) continue;
+    const entry = boardEntry(p.id, String(p.name || p.callsign || 'RIVAL'), p.charId);
+    if (entry) {
+      if (Number.isFinite(Number(p.kills))) entry.kills = Number(p.kills);
+      if (Number.isFinite(Number(p.deaths))) entry.deaths = Number(p.deaths);
+    }
+  }
+}
+
+function renderMatchTable() {
+  const body = document.querySelector('#match-end-table tbody');
+  if (!body) return;
+  const rows = Object.values(state.board).filter(Boolean)
+    .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths || String(a.name).localeCompare(String(b.name)));
+  body.replaceChildren();
+  rows.forEach((row, index) => {
+    const tr = body.insertRow();
+    if (row.id === myId) tr.className = 'you';
+    tr.insertCell().textContent = String(index + 1);
+    tr.insertCell().textContent = row.name;
+    tr.insertCell().textContent = characterById(row.charId).name;
+    tr.insertCell().textContent = String(row.kills);
+    tr.insertCell().textContent = String(row.deaths);
+    const kd = row.deaths === 0 ? row.kills.toFixed(2) : (row.kills / row.deaths).toFixed(2);
+    tr.insertCell().textContent = Number(kd).toFixed(2);
+  });
+}
+
 function registerKill(ent, weapon) {
   ent.dead = true;
   ent.respawnAt = performance.now() + 2600;
@@ -1539,6 +1586,8 @@ function registerKill(ent, weapon) {
   ent.hideAt = performance.now() + 520;
 
   state.kills++;
+  boardEntry(myId, state.callsign, state.charId).kills = state.kills;
+  if (ent && ent.id) boardEntry(ent.id, ent.name, ent.charId).deaths++;
   state.xp += XP_PER_KILL;
   const newLevel = levelForXp(state.xp);
   if (newLevel !== state.level) {
@@ -1580,6 +1629,9 @@ function topUpForRespawn() {
 function killPlayer() {
   if (state.dead) return;
   if (rewardRound) rewardRound.deaths++;
+  state.deaths++;
+  boardEntry(myId, state.callsign, state.charId).deaths = state.deaths;
+  if (state.lastHitBy && state.lastHitBy !== myId) boardEntry(state.lastHitBy).kills++;
   const balanceAtDeath = state.tokens;
   state.tokens = applyTokenDelta(state.tokens, -TOKEN_LOSS_PER_DEATH);
   saveDemoTokens();
@@ -1635,6 +1687,8 @@ function endMatch(now = performance.now()) {
     return;
   }
 
+  boardFromRemotes();
+  renderMatchTable();
   $('match-end-overlay').classList.remove('hidden');
   $('match-end-rewards-btn').classList.toggle('hidden', !rewardRound);
   if (state.netReady) {
@@ -2137,7 +2191,8 @@ function broadcastState(now, force = false) {
       callsign: state.callsign,
       rewardKills: rewardRound && state.roundEnded ? state.kills : undefined,
       rewardDeaths: rewardRound && state.roundEnded ? rewardRound.deaths : undefined,
-      reloading: state.reloading > 0, crouching: state.crouching
+      reloading: state.reloading > 0, crouching: state.crouching,
+      kills: state.kills, deaths: state.deaths, charId: state.charId
     });
   } catch (err) { /* networking is optional */ }
 }
@@ -2457,6 +2512,7 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   state.netUnsubState = typeof net.onState === 'function'
     ? net.onState((players) => {
       state.remoteStates = Array.isArray(players) ? players : [];
+      boardFromRemotes();
       if (rewardRound) {
         for (const player of state.remoteStates) {
           if (player?.rewardID === rewardRound.id && rewardRound.roster.includes(player.rewardAddress)) {
@@ -2770,6 +2826,8 @@ function beginMatch(online) {
   setupWorld(state.mapId);
   state.started = true;
   state.roundEnded = false;
+  resetBoard();
+  for (const bot of state.bots) boardEntry(bot.id, bot.name, bot.charId);
   state.roundEndsAt = performance.now() + (state.roundSeconds || DEFAULT_ROUND_SECONDS) * 1000;
   $('start-screen').classList.add('hidden');
   $('waiting-room-screen').classList.add('hidden');
