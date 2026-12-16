@@ -59,13 +59,13 @@
     <section class="hud-card hud-bottom-left">
       <div class="health-heading"><span>VITALS</span><strong><b id="hud-hp">100</b><small id="hud-maxhp">/ 100</small></strong></div>
       <div class="bar-track hp-track"><div id="hp-fill" class="bar-fill hp-fill"></div></div>
-      <div class="hint-line">WASD MOVE <i>·</i> SPACE JUMP <i>·</i> SHIFT SLIDE <i>·</i> E DASH<br />MOUSE AIM <i>·</i> CLICK FIRE <i>·</i> RIGHT-CLICK / F ADS <i>·</i> HOLD G GRENADE <i>·</i> R RELOAD <i>·</i> 1–6 LOADOUT</div>
+      <div class="hint-line">WASD MOVE <i>·</i> SPACE JUMP <i>·</i> SHIFT SLIDE <i>·</i> E DASH<br />MOUSE AIM <i>·</i> CLICK FIRE <i>·</i> RIGHT-CLICK / F ADS <i>·</i> HOLD G GRENADE <i>·</i> R RELOAD <i>·</i> PICK UP WEAPONS</div>
     </section>
 
     <section class="hud-card hud-bottom-right">
       <div class="weapon-label">CURRENT WEAPON</div>
       <div id="hud-weapon" class="weapon-name">CARBINE</div>
-      <div class="ammo-line"><strong id="hud-ammo">30</strong><span class="ammo-sep">/</span><span class="ammo-reserve">∞</span></div>
+      <div class="ammo-line"><strong id="hud-ammo">30</strong><span class="ammo-sep">/</span><span id="hud-reserve" class="ammo-reserve">60</span></div>
       <div id="reload-hint" class="reload-hint">&nbsp;</div>
     </section>
   </div>
@@ -328,6 +328,6 @@
   </div>
 
   <script src="./wallet.js?v=8"></script>
-  <script type="module" src="./game.js?v=76"></script>
+  <script type="module" src="./game.js?v=77"></script>
 </body>
 </html>

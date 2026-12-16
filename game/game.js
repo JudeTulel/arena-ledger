@@ -120,6 +120,11 @@ const state = {
   hp: 100,
   maxHp: 100,
   ammo: 12,
+  reserve: 0,
+  combo: 0,
+  pickups: [],
+  nextPickupAt: 0,
+  pickupHint: '',
   reloading: 0,
   nextFire: 0,
   shotSeq: 0,
@@ -224,6 +229,15 @@ const WEAPON_FIRE_SOUND = { smg: 'smg', sniper: 'sniper', launcher: 'rpgShoot' }
 function weaponFireSound(weapon) {
   if (!weapon) return 'singleShot';
   return WEAPON_FIRE_SOUND[weapon.id] || (weapon.auto ? 'rapidFire' : 'singleShot');
+}
+
+const START_SPARE_MAGAZINES = 2;
+
+// Every player starts with two spare magazines; reloading draws rounds from
+// that reserve, and downing someone banks whatever they had left.
+function startingReserve(weaponId) {
+  const w = weaponById(weaponId);
+  return (w.magazine || 0) * START_SPARE_MAGAZINES;
 }
 
 function unlockGameAudio() {
@@ -1258,6 +1272,9 @@ function spawnBots(count) {
     bot.stuckFor = 0;
     setBotDestination(bot, spots[(i + 2) % spots.length]);
     bot.nextShot = performance.now() + 1800 + i * 450;
+    const botGun = weaponById(bot.weaponId);
+    bot.ammo = botGun.magazine;
+    bot.reserve = botGun.magazine * START_SPARE_MAGAZINES;
     scene.add(bot.group);
     state.bots.push(bot);
   }
@@ -1267,6 +1284,7 @@ function setupWorld(mapId) {
   cancelGrenadeCook();
   clearProjectiles();
   clearGrenades();
+  clearPickups();
   vfx.clear();
   if (state.world) state.world.dispose();
   if (state.playerAvatar) {
@@ -1315,9 +1333,12 @@ function buildViewModel() {
 function selectWeapon(id) {
   const w = weaponById(id);
   if (w.level > state.level || state.dead) return;
+  // Mid-match weapons come from pickups on the ground now, not a loadout key.
+  if (state.started) return;
   stopPlayerFireSound();
   state.weaponId = id;
   state.ammo = w.magazine;
+  state.reserve = startingReserve(id);
   state.reloading = 0;
   state.nextFire = performance.now() + 180;
   if (state.playerAvatar) {
@@ -1333,7 +1354,7 @@ function selectWeapon(id) {
 
 function startReload() {
   const w = weaponById(state.weaponId);
-  if (!state.started || state.dead || state.reloading > 0 || state.ammo >= w.magazine) return;
+  if (!state.started || state.dead || state.reloading > 0 || state.ammo >= w.magazine || state.reserve <= 0) return;
   stopPlayerFireSound();
   state.reloading = w.reload;
   playSound('reload', state.playerAvatar, 0.72);
@@ -1774,10 +1795,118 @@ function detonateGrenade(g, index) {
   addFeed(killed ? `GRENADE ▸ ${killed} DOWN` : 'GRENADE DETONATED', killed ? 'gold' : '');
 }
 
+/* ------------------------------ ground weapons ----------------------------- */
+// Loadout key switching is gone: instead specific weapons appear at random
+// points as the match goes on and you pick one up by walking over it, provided
+// your level (built from kill combos) meets the weapon's requirement.
+const PICKUP = { interval: 15000, maxOnGround: 3, radius: 1.7, height: 0.95, firstDelay: 4000 };
+
+function clearPickups() {
+  for (const p of state.pickups) scene.remove(p.group);
+  state.pickups.length = 0;
+  state.pickupHint = '';
+  state.nextPickupAt = 0;
+}
+
+function spawnWeaponPickup(now) {
+  if (!state.world || state.pickups.length >= PICKUP.maxOnGround) return null;
+  const takenIds = new Set(state.pickups.map(p => p.weaponId));
+  const pool = WEAPONS.filter(w => !takenIds.has(w.id));
+  if (!pool.length) return null;
+  const weapon = pool[Math.floor(Math.random() * pool.length)];
+  const occupied = state.pickups.map(p => p.pos);
+  if (state.started) occupied.push(new THREE.Vector3(state.pos.x, 0, state.pos.z));
+  for (const bot of state.bots) if (!bot.dead) occupied.push(bot.group.position);
+  for (const remote of state.remotes.values()) if (!remote.dead) occupied.push(remote.group.position);
+  const spot = pickSpawnSpot(occupied, 6);
+  const floor = state.world.floorAt(spot.x, spot.z, -Infinity);
+
+  const group = new THREE.Group();
+  const model = createWeaponAssembly(weapon.id);
+  const bounds = new THREE.Box3().setFromObject(model);
+  const size = bounds.getSize(new THREE.Vector3());
+  const scale = 1.5 / Math.max(size.x, size.y, size.z, 0.001);
+  model.scale.setScalar(scale);
+  model.position.copy(bounds.getCenter(new THREE.Vector3())).multiplyScalar(-scale);
+  group.add(model);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.6, 0.035, 8, 30),
+    new THREE.MeshBasicMaterial({ color: weapon.color, toneMapped: false, transparent: true, opacity: 0.9 })
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = -0.72;
+  group.add(ring);
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.035, 0.035, 2.4, 6),
+    new THREE.MeshBasicMaterial({ color: weapon.color, toneMapped: false, transparent: true, opacity: 0.3, depthWrite: false })
+  );
+  beam.position.y = 0.25;
+  group.add(beam);
+  group.position.set(spot.x, floor + PICKUP.height, spot.z);
+  scene.add(group);
+
+  const pickup = {
+    weaponId: weapon.id,
+    group,
+    pos: new THREE.Vector3(spot.x, floor, spot.z),
+    baseY: floor + PICKUP.height,
+    phase: Math.random() * Math.PI * 2,
+    spawnedAt: now,
+  };
+  state.pickups.push(pickup);
+  return pickup;
+}
+
+function equipPickedWeapon(w) {
+  stopPlayerFireSound();
+  state.weaponId = w.id;
+  state.ammo = w.magazine;
+  // The pickup comes loaded plus one spare magazine.
+  state.reserve = (state.reserve || 0) + w.magazine;
+  state.reloading = 0;
+  state.nextFire = performance.now() + 250;
+  if (state.playerAvatar) {
+    state.playerAvatar.weaponId = w.id;
+    attachAvatarWeapon(state.playerAvatar);
+  }
+  renderWeaponCards();
+  if (state.started) {
+    buildViewModel();
+    addFeed(`PICKED UP ${w.name}`, 'gold');
+  }
+}
+
+function updatePickups(dt, now) {
+  if (!state.started || state.roundEnded) return;
+  if (!state.nextPickupAt) state.nextPickupAt = now + PICKUP.firstDelay;
+  if (now >= state.nextPickupAt) {
+    spawnWeaponPickup(now);
+    state.nextPickupAt = now + PICKUP.interval;
+  }
+  let hint = '';
+  for (let i = state.pickups.length - 1; i >= 0; i--) {
+    const p = state.pickups[i];
+    p.group.rotation.y += dt * 1.3;
+    p.group.position.y = p.baseY + Math.sin(now / 420 + p.phase) * 0.09;
+    if (state.dead) continue;
+    const w = weaponById(p.weaponId);
+    const d = Math.hypot(state.pos.x - p.pos.x, state.pos.z - p.pos.z);
+    if (d > PICKUP.radius) continue;
+    if (w.level > state.level) {
+      if (!hint) hint = `${w.name} · LEVEL ${w.level} REQUIRED`;
+      continue;
+    }
+    equipPickedWeapon(w);
+    scene.remove(p.group);
+    state.pickups.splice(i, 1);
+  }
+  state.pickupHint = hint;
+}
+
 function attemptFire(now) {
   if (!state.started || !state.world || state.dead || state.reloading > 0 || now < state.nextFire) return;
   const w = weaponById(state.weaponId);
-  if (state.ammo <= 0) { startReload(); return; }
+  if (state.ammo <= 0) { if (state.reserve > 0) startReload(); return; }
 
   state.ammo--;
   state.nextFire = now + 60000 / w.rpm;
@@ -1808,7 +1937,7 @@ function attemptFire(now) {
     const projectileDirection = aimPoint.sub(from).normalize();
     spawnProjectile(from, projectileDirection, w, { owner: 'player', shooter: state.playerAvatar });
   }
-  if (state.ammo === 0) startReload();
+  if (state.ammo === 0 && state.reserve > 0) startReload();
 }
 
 /* --------------------------- kills, XP and rewards ------------------------ */
@@ -1891,11 +2020,20 @@ function registerKill(ent, weapon) {
   boardEntry(myId, state.callsign, state.charId).kills = state.kills;
   if (ent && ent.id) boardEntry(ent.id, ent.name, ent.charId).deaths++;
   state.xp += XP_PER_KILL;
-  const newLevel = levelForXp(state.xp);
-  if (newLevel !== state.level) {
-    state.level = newLevel;
-    addFeed(`LEVEL ${newLevel} · NEW WEAPONS UNLOCKED`, 'gold');
+  // Level up only by kill streak: reaching level N needs a combo of at least
+  // N kills (2 in a row for level 2, 3 for level 3); dying resets the streak.
+  state.combo += 1;
+  if (state.level < 3 && state.combo >= state.level + 1) {
+    state.level = Math.min(3, state.combo);
+    addFeed(`LEVEL ${state.level} UNLOCKED`, 'gold');
     renderWeaponCards();
+  }
+  // Downing someone banks the rounds they had left: the magazine in the gun
+  // plus their spare magazines.
+  const loot = Math.max(0, Math.round((ent.ammo || 0) + (ent.reserve || 0)));
+  if (loot > 0) {
+    state.reserve = (state.reserve || 0) + loot;
+    addFeed(`+${loot} ROUNDS FROM ${ent.name}`, '');
   }
   addFeed(`YOU ▸ ${ent.name}  [${weapon.name}]`, 'gold');
   state.tokens = applyTokenDelta(state.tokens, KILL_REWARD);
@@ -1931,6 +2069,7 @@ function topUpForRespawn() {
 function killPlayer() {
   if (state.dead) return;
   cancelGrenadeCook();
+  state.combo = 0;
   if (rewardRound) rewardRound.deaths++;
   state.deaths++;
   boardEntry(myId, state.callsign, state.charId).deaths = state.deaths;
@@ -1969,6 +2108,7 @@ function completeRespawn() {
 function endMatch(now = performance.now()) {
   if (!state.started || state.roundEnded) return;
   cancelGrenadeCook();
+  clearPickups();
   state.started = false;
   state.roundEnded = true;
   state.adsHeld = false;
@@ -2016,6 +2156,7 @@ function returnToLobby() {
   vfx.clear();
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
   cancelGrenadeCook();
+  clearPickups();
   for (const avatar of activeAvatars) stopEntitySounds(avatar);
   clearProjectiles();
   clearGrenades();
@@ -2172,7 +2313,10 @@ function updatePlayer(dt, now) {
     state.reloading -= dt;
     if (state.reloading <= 0) {
       state.reloading = 0;
-      state.ammo = weaponById(state.weaponId).magazine;
+      const w = weaponById(state.weaponId);
+      const rounds = Math.min(w.magazine, state.reserve);
+      state.ammo = rounds;
+      state.reserve -= rounds;
       addFeed('MAGAZINE READY');
     }
   }
@@ -2250,21 +2394,32 @@ function updateBots(dt, now) {
       bot.group.rotation.y = Math.atan2(-toPlayer.x, -toPlayer.z);
       if (now >= bot.nextShot) {
         bot.nextShot = now + 2600 + Math.random() * 2200;
-        playClip(bot, horizontalSpeed > 0.1 && bot.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
         const weapon = weaponById(bot.weaponId);
-        playSound(weaponFireSound(weapon), bot, weapon.auto ? 0.48 : 0.65);
-        const from = avatarMuzzleWorld(bot);
-        const baseDirection = targetPosition.clone().sub(from).normalize();
-        const damage = Math.max(3, Math.round(weapon.damage * 0.25));
-        for (let pellet = 0; pellet < (weapon.pellets || 1); pellet++) {
-          const direction = baseDirection.clone().add(new THREE.Vector3(
-            (Math.random() - 0.5) * 2 * weapon.spread,
-            (Math.random() - 0.5) * 2 * weapon.spread,
-            (Math.random() - 0.5) * weapon.spread
-          )).normalize();
-          spawnProjectile(from, direction, weapon, {
-            owner: 'bot', shooter: bot, targetPlayer: true, damage
-          });
+        if (bot.ammo === undefined) {
+          bot.ammo = weapon.magazine;
+          bot.reserve = weapon.magazine * START_SPARE_MAGAZINES;
+        }
+        if (bot.ammo <= 0 && bot.reserve > 0) {
+          bot.reserve -= 1;
+          bot.ammo = weapon.magazine;
+        }
+        if (bot.ammo > 0) {
+          bot.ammo -= 1;
+          playClip(bot, horizontalSpeed > 0.1 && bot.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
+          playSound(weaponFireSound(weapon), bot, weapon.auto ? 0.48 : 0.65);
+          const from = avatarMuzzleWorld(bot);
+          const baseDirection = targetPosition.clone().sub(from).normalize();
+          const damage = Math.max(3, Math.round(weapon.damage * 0.25));
+          for (let pellet = 0; pellet < (weapon.pellets || 1); pellet++) {
+            const direction = baseDirection.clone().add(new THREE.Vector3(
+              (Math.random() - 0.5) * 2 * weapon.spread,
+              (Math.random() - 0.5) * 2 * weapon.spread,
+              (Math.random() - 0.5) * weapon.spread
+            )).normalize();
+            spawnProjectile(from, direction, weapon, {
+              owner: 'bot', shooter: bot, targetPlayer: true, damage
+            });
+          }
         }
       }
     }
@@ -2317,6 +2472,9 @@ function syncRemotes(dt, now) {
       const reloading = !!s.reloading;
       if (reloading && !remote.wasReloading) playSound('reload', remote, 0.58);
       remote.wasReloading = reloading;
+      remote.ammo = Number(s.ammo) || 0;
+      remote.reserve = Number(s.reserve) || 0;
+      remote.combo = Number(s.combo) || 0;
     }
     remote.inMatch = true;
     if (!remote.dead) remote.group.visible = true;
@@ -2410,17 +2568,17 @@ function updateHUD(now = performance.now()) {
   if (!state.started && !state.roundEnded) return;
   const w = weaponById(state.weaponId);
   const char = characterById(state.charId);
-  const progress = levelProgress(state.xp, state.level);
   const secondsLeft = Math.ceil(Math.max(0, state.roundEndsAt - now) / 1000);
   const shownSeconds = state.roundEnded ? 0 : secondsLeft;
   $('hud-time').textContent = `${String(Math.floor(shownSeconds / 60)).padStart(2, '0')}:${String(shownSeconds % 60).padStart(2, '0')}`;
   $('match-clock').classList.toggle('urgent', shownSeconds > 0 && shownSeconds <= 10);
 
   $('hud-level').textContent = `LVL ${state.level}` + (state.level === 3 ? ' · MAX' : '');
-  $('hud-xp-text').textContent = progress.mastery
-    ? `MASTERY ${state.xp} / ${MASTERY_XP}`
-    : `XP ${state.xp} / ${progress.next}`;
-  $('xp-fill').style.width = (progress.value * 100).toFixed(1) + '%';
+  const nextLevel = Math.min(3, state.level + 1);
+  $('hud-xp-text').textContent = state.level >= 3
+    ? `MAX LEVEL · COMBO ${state.combo}`
+    : `COMBO ${state.combo} / ${nextLevel}`;
+  $('xp-fill').style.width = ((state.level >= 3 ? 1 : Math.min(1, state.combo / nextLevel)) * 100).toFixed(1) + '%';
   $('hud-kills').textContent = String(state.kills);
   $('hud-tokens').textContent = state.tokens.toFixed(1);
 
@@ -2435,7 +2593,10 @@ function updateHUD(now = performance.now()) {
   $('hud-weapon').textContent = w.name;
   $('hud-weapon').style.color = cssColor(w.color);
   $('hud-ammo').textContent = String(state.ammo);
-  $('reload-hint').textContent = state.reloading > 0 ? 'RELOADING…' : (state.ammo === 0 ? 'PRESS R TO RELOAD' : '\u00a0');
+  $('hud-reserve').textContent = String(state.reserve);
+  $('reload-hint').textContent = state.reloading > 0 ? 'RELOADING…'
+    : (state.pickupHint ? state.pickupHint
+      : (state.ammo === 0 ? (state.reserve > 0 ? 'PRESS R TO RELOAD' : 'OUT OF AMMO') : '\u00a0'));
   $('damage-vignette').style.opacity = (state.damageFlash * 0.85).toFixed(2);
   $('hitmarker').classList.toggle('on', state.hitMarker > 0);
   const hitDirection = $('hit-direction');
@@ -2508,6 +2669,7 @@ function broadcastState(now, force = false) {
       rewardKills: rewardRound && state.roundEnded ? state.kills : undefined,
       rewardDeaths: rewardRound && state.roundEnded ? rewardRound.deaths : undefined,
       reloading: state.reloading > 0, crouching: state.crouching,
+      ammo: state.ammo, reserve: state.reserve, combo: state.combo,
       kills: state.kills, deaths: state.deaths, charId: state.charId
     });
   } catch (err) { /* networking is optional */ }
@@ -2810,7 +2972,6 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   state.queueType = publicQueue ? 'public' : (rewardID ? 'paid' : 'private');
   state.roomId = rewardID ? `arena-rewards-${rewardID}` : publicQueue ? 'arena-ledger-ffa' : `arena-${code.toLowerCase()}`;
   state.minPlayers = mode === 'host' ? minimum : DEFAULT_MIN_PLAYERS;
-  state.level = levelForXp(state.xp);
   state.queueing = true;
   state.onlineMatch = true;
   state.netReady = false;
@@ -3136,10 +3297,11 @@ function beginMatch(online) {
   if (online) state.roomStarted = true;
   state.onlineMatch = !!online;
   state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
-  state.level = levelForXp(state.xp);
   state.matchId = 'arena-' + Date.now().toString(36);
   clearLobbyPreviews();
   setupWorld(state.mapId);
+  state.reserve = startingReserve(state.weaponId);
+  state.combo = 0;
   state.started = true;
   state.roundEnded = false;
   resetBoard();
@@ -3342,11 +3504,6 @@ document.addEventListener('keydown', (e) => {
   if (e.code === 'KeyG' && !e.repeat) startGrenadeCook();
   if (e.code === 'KeyR') startReload();
   if (e.code === 'KeyE' && !e.repeat) startDash();
-  if (e.code.startsWith('Digit')) {
-    const index = Number(e.code.slice(5)) - 1;
-    const unlocked = WEAPONS.filter((w) => w.level <= state.level);
-    if (unlocked[index]) selectWeapon(unlocked[index].id);
-  }
 });
 document.addEventListener('keyup', (e) => {
   keys.delete(e.code);
@@ -3487,6 +3644,7 @@ function frame(now) {
     updateProjectiles(dt);
     updateGrenadeCook();
     updateGrenades(dt);
+    updatePickups(dt, now);
     updateEffects(dt);
     if (state.playerAvatar?.anim) {
       state.playerAvatar.anim.mixer.update(dt);
