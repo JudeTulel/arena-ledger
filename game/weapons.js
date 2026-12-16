@@ -5,6 +5,7 @@ export const CHARACTERS = [
     name: 'SCOUT',
     hp: 80,
     speed: 10.2,
+    throwPower: 1.25,
     color: 0x45d7ff,
     model: 'soldier.glb',
     blurb: 'Fast and elusive. Lower health, rapid repositioning.'
@@ -14,6 +15,7 @@ export const CHARACTERS = [
     name: 'MARINE',
     hp: 100,
     speed: 7.8,
+    throwPower: 1.0,
     color: 0x6f9dff,
     model: 'marine.glb',
     blurb: 'Balanced all-rounder. No weaknesses, no excuses.'
@@ -23,6 +25,7 @@ export const CHARACTERS = [
     name: 'HEAVY',
     hp: 140,
     speed: 5.6,
+    throwPower: 0.78,
     color: 0xffa657,
     model: 'operators/heavy.glb',
     blurb: 'Armoured bulwark. Soaks damage at a walking pace.'

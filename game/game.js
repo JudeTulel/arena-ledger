@@ -16,7 +16,7 @@ import {
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD,
   levelForXp, levelProgress, characterById, weaponById, cssColor, modelAssets
-} from './weapons.js?v=3';
+} from './weapons.js?v=4';
 import { applyTokenDelta, canAutoRespawn, TOKEN_LOSS_PER_DEATH, AUTO_RESPAWN_MINIMUM, tokensNeededToRespawn } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1624,6 +1624,7 @@ const GRENADE = {
 };
 
 function clearGrenades() {
+  hideGrenadeAim();
   for (const g of state.grenades) {
     scene.remove(g.mesh);
     g.mesh.geometry.dispose();
@@ -1698,12 +1699,112 @@ function finishGrenadeThrow() {
   spawnGrenade();
 }
 
-function spawnGrenade() {
+// Throw power depends on the operator: the scout lobs furthest, the heavy is
+// short and heavy-handed.
+function grenadePower() {
+  const character = characterById(state.charId);
+  return Number(character.throwPower) || 1;
+}
+
+function grenadeLaunch() {
   camera.updateMatrixWorld();
   const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
   // Release from just in front of the chest so the arc clears the player's own body.
   const origin = state.pos.clone().addScaledVector(dir, 0.55);
   origin.y -= 0.25;
+  const power = grenadePower();
+  const velocity = dir.clone().multiplyScalar(GRENADE.speed * power)
+    .add(new THREE.Vector3(0, GRENADE.lift * power, 0));
+  return { origin, velocity, power };
+}
+
+/* Aiming arc: dotted parabola that mirrors the grenade's flight while G is
+   held, ending in a ring on the landing spot. */
+const grenadeAim = { line: null, dots: null, ring: null, points: 56 };
+
+function ensureGrenadeAim() {
+  if (grenadeAim.line) return;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(grenadeAim.points * 3), 3));
+  grenadeAim.line = new THREE.Line(geometry, new THREE.LineDashedMaterial({
+    color: 0xd8ff44, dashSize: 0.42, gapSize: 0.26, transparent: true, opacity: 0.92, depthWrite: false, toneMapped: false
+  }));
+  grenadeAim.line.frustumCulled = false;
+  grenadeAim.line.visible = false;
+  scene.add(grenadeAim.line);
+  // The dotted markers share the line's geometry so both follow the same path.
+  grenadeAim.dots = new THREE.Points(geometry, new THREE.PointsMaterial({
+    color: 0xd8ff44, size: 0.16, sizeAttenuation: true, transparent: true, opacity: 0.95, depthWrite: false, toneMapped: false
+  }));
+  grenadeAim.dots.frustumCulled = false;
+  grenadeAim.dots.visible = false;
+  scene.add(grenadeAim.dots);
+  grenadeAim.ring = new THREE.Mesh(
+    new THREE.RingGeometry(0.46, 0.68, 32),
+    new THREE.MeshBasicMaterial({ color: 0xd8ff44, transparent: true, opacity: 0.78, side: THREE.DoubleSide, depthWrite: false, toneMapped: false })
+  );
+  grenadeAim.ring.rotation.x = -Math.PI / 2;
+  grenadeAim.ring.visible = false;
+  scene.add(grenadeAim.ring);
+}
+
+function hideGrenadeAim() {
+  if (grenadeAim.line) grenadeAim.line.visible = false;
+  if (grenadeAim.dots) grenadeAim.dots.visible = false;
+  if (grenadeAim.ring) grenadeAim.ring.visible = false;
+}
+
+function updateGrenadeAim(now = performance.now()) {
+  if (!state.grenadeCook || state.dead || !state.started || !state.world) { hideGrenadeAim(); return; }
+  ensureGrenadeAim();
+  const { origin, velocity, power } = grenadeLaunch();
+  const color = 0xd8ff44;
+  const pos = origin.clone();
+  const vel = velocity.clone();
+  const dt = 0.045;
+  const positions = grenadeAim.line.geometry.attributes.position.array;
+  let count = 0;
+  let landed = null;
+  for (let i = 0; i < grenadeAim.points; i++) {
+    positions[count * 3] = pos.x;
+    positions[count * 3 + 1] = pos.y;
+    positions[count * 3 + 2] = pos.z;
+    count++;
+    vel.y -= GRENADE.gravity * dt;
+    pos.addScaledVector(vel, dt);
+    const restY = state.world.floorAt(pos.x, pos.z, pos.y) + GRENADE.size;
+    if (pos.y <= restY && vel.y < 0 && count < grenadeAim.points) {
+      positions[count * 3] = pos.x;
+      positions[count * 3 + 1] = restY;
+      positions[count * 3 + 2] = pos.z;
+      count++;
+      landed = pos.clone();
+      landed.y = restY;
+      break;
+    }
+  }
+  grenadeAim.line.geometry.setDrawRange(0, count);
+  grenadeAim.line.geometry.attributes.position.needsUpdate = true;
+  grenadeAim.line.computeLineDistances();
+  grenadeAim.line.material.color.setHex(color);
+  grenadeAim.line.visible = true;
+  if (grenadeAim.dots) {
+    grenadeAim.dots.material.color.setHex(color);
+    grenadeAim.dots.visible = true;
+  }
+  if (landed) {
+    grenadeAim.ring.position.set(landed.x, landed.y + 0.05, landed.z);
+    grenadeAim.ring.material.color.setHex(color);
+    grenadeAim.ring.scale.setScalar(1 + Math.sin(now / 150) * 0.12 + (power - 1) * 0.5);
+    grenadeAim.ring.visible = true;
+  } else {
+    grenadeAim.ring.visible = false;
+  }
+}
+
+function spawnGrenade() {
+  hideGrenadeAim();
+  const { origin, velocity } = grenadeLaunch();
 
   const mesh = new THREE.Mesh(
     new THREE.SphereGeometry(GRENADE.size, 12, 10),
@@ -1721,7 +1822,7 @@ function spawnGrenade() {
   state.grenades.push({
     mesh,
     pos: origin.clone(),
-    vel: dir.clone().multiplyScalar(GRENADE.speed).add(new THREE.Vector3(0, GRENADE.lift, 0)),
+    vel: velocity.clone(),
     spin: new THREE.Vector3(9 + Math.random() * 4, 4 + Math.random() * 3, 0),
     fuse: GRENADE.fuse,
     owner: myId,
@@ -2596,6 +2697,12 @@ function updateHUD(now = performance.now()) {
   $('hud-char').textContent = `${char.name} · ${char.speed.toFixed(1)} SPD`;
   $('hud-weapon').textContent = w.name;
   $('hud-weapon').style.color = cssColor(w.color);
+  const silhouette = $('hud-weapon-silhouette');
+  if (silhouette && silhouette.dataset.weapon !== w.id) {
+    silhouette.dataset.weapon = w.id;
+    silhouette.style.color = cssColor(w.color);
+    silhouette.querySelectorAll('svg').forEach((svg) => svg.classList.toggle('on', svg.dataset.for === w.id));
+  }
   $('hud-ammo').textContent = String(state.ammo);
   $('hud-reserve').textContent = String(state.reserve);
   $('reload-hint').textContent = state.reloading > 0 ? 'RELOADING…'
@@ -3689,6 +3796,7 @@ function frame(now) {
     syncRemotes(dt, now);
     updateProjectiles(dt);
     updateGrenadeCook();
+    updateGrenadeAim(now);
     updateGrenades(dt);
     updatePickups(dt, now);
     updateEffects(dt);

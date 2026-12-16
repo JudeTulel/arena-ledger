@@ -961,7 +961,7 @@ button { color: inherit; }
 
 .wallet-status { overflow-wrap: anywhere; }
 
-#multiplayer-entry, #credits-dialog {
+#credits-dialog {
   width: min(440px, calc(100% - 32px));
   max-height: calc(100dvh - 24px);
   padding: 24px;
@@ -970,53 +970,172 @@ button { color: inherit; }
   background: #11191e;
   color: var(--text);
 }
-#multiplayer-entry::backdrop, #credits-dialog::backdrop { background: rgba(4, 8, 10, .8); }
-#multiplayer-entry h2 { margin: 0 0 12px; }
+#credits-dialog::backdrop { background: rgba(4, 8, 10, .8); }
 #credits-dialog h2 { margin: 0; }
 #credits-dialog .claim-row, #credits-dialog form { margin-top: 12px; }
-#multiplayer-entry button {
-  min-height: 42px;
-  margin: 4px 4px 4px 0;
-  padding: 8px 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  background: #0b1115;
-  cursor: pointer;
-}
-#multiplayer-entry button:focus-visible { outline: 2px solid var(--lime); }
-#multiplayer-demo-btn { background: var(--lime); color: #11191e; }
 
-#rewards-dialog {
-  width: min(670px, calc(100% - 32px));
-  max-height: calc(100% - 32px);
-  padding: 20px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: #11191e;
+/* ---- shared modal panel: Quick Play, Onyx Matches ---- */
+dialog.modal-panel {
+  position: relative;
+  margin: auto;
+  padding: 0;
+  width: min(620px, calc(100% - 28px));
+  max-height: calc(100dvh - 28px);
+  border: 1px solid rgba(216, 255, 68, .22);
+  border-radius: 16px;
+  background:
+    radial-gradient(120% 90% at 100% 0%, rgba(216, 255, 68, .07), transparent 55%),
+    linear-gradient(180deg, #131b21 0%, #0c1216 100%);
   color: var(--text);
+  box-shadow: 0 34px 90px rgba(0, 0, 0, .68), inset 0 1px 0 rgba(255, 255, 255, .05);
+  overflow: auto;
 }
-#rewards-dialog::backdrop { background: rgba(4, 8, 10, .8); }
-#rewards-dialog h2 { margin-top: 0; }
-#rewards-dialog p { line-height: 1.5; overflow-wrap: anywhere; }
-.rewards-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
-#rewards-dialog button, #rewards-dialog input, #rewards-open-btn {
+dialog.modal-panel::backdrop { background: rgba(3, 6, 8, .78); backdrop-filter: blur(6px); }
+dialog.modal-panel[open] { animation: modalIn .22s ease-out; }
+@keyframes modalIn { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+.modal-close { position: absolute; top: 14px; right: 14px; margin: 0; z-index: 2; }
+.modal-close button {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .03);
+  color: #93a3ab;
+  font: 600 13px/1 var(--mono);
+  cursor: pointer;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.modal-close button:hover, .modal-close button:focus-visible { outline: none; border-color: var(--lime); color: var(--lime); background: rgba(216, 255, 68, .08); }
+.modal-head { padding: 26px 28px 6px; }
+.modal-kicker { display: block; color: var(--lime); font: 700 9px var(--mono); letter-spacing: 2px; }
+.modal-head h2 { margin: 6px 0 0; font: 800 34px/1 var(--display); letter-spacing: 1.5px; color: #f4f9fa; }
+.modal-lead { margin: 10px 0 0; max-width: 48ch; color: #94a4ab; font-size: 12px; line-height: 1.55; }
+.modal-note { margin: 12px 28px 24px; color: #6f8088; font-size: 10.5px; line-height: 1.5; }
+
+/* Quick Play choice */
+#multiplayer-entry { width: min(610px, calc(100% - 28px)); }
+#multiplayer-entry .modal-options { display: grid; gap: 10px; padding: 20px 28px 6px; }
+.option-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  padding: 16px 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .035), rgba(255, 255, 255, .01));
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, transform .15s ease;
+}
+.option-card:hover, .option-card:focus-visible {
+  outline: none;
+  border-color: var(--lime);
+  background: linear-gradient(180deg, rgba(216, 255, 68, .11), rgba(216, 255, 68, .02));
+  transform: translateY(-1px);
+}
+.option-glyph {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(216, 255, 68, .35);
+  border-radius: 12px;
+  background: rgba(216, 255, 68, .08);
+  color: var(--lime);
+  font: 800 22px var(--display);
+  letter-spacing: 0;
+}
+.option-glyph.paid { border-color: rgba(120, 217, 232, .4); background: rgba(120, 217, 232, .08); color: var(--cyan); }
+.option-copy { flex: 1 1 auto; min-width: 0; display: block; }
+.option-copy strong { display: block; font: 700 17px var(--display); letter-spacing: 1.2px; color: #f2f7f9; }
+.option-copy small { display: block; margin-top: 3px; color: #8ea0a8; font-size: 11px; line-height: 1.45; }
+.option-tag {
+  position: static;
+  top: auto;
+  right: auto;
+  flex: none;
+  padding: 5px 9px;
+  border: 1px solid rgba(216, 255, 68, .3);
+  border-radius: 999px;
+  color: var(--lime);
+  font: 800 9px var(--mono);
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+}
+.option-tag.paid { border-color: rgba(120, 217, 232, .35); color: var(--cyan); }
+
+/* Onyx matches */
+#rewards-dialog { width: min(640px, calc(100% - 28px)); padding-bottom: 22px; }
+#rewards-dialog .rewards-status {
+  margin: 14px 28px 0;
+  min-height: 18px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .025);
+  color: #b7c5cb;
+  font-size: 11.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#rewards-dialog .rewards-status:empty { display: none; }
+.modal-section { padding: 16px 28px 0; }
+.section-label { margin: 0 0 8px; color: #7d8f97; font: 700 8.5px var(--mono); letter-spacing: 1.8px; }
+#rewards-dialog .rewards-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; }
+#rewards-dialog button, #rewards-dialog input {
   min-height: 40px;
   border: 1px solid var(--line-strong);
-  border-radius: 5px;
-  padding: 8px 12px;
-  background: #0b1115;
+  border-radius: 8px;
+  padding: 8px 14px;
+  background: rgba(255, 255, 255, .03);
   color: var(--text);
+  font-family: var(--mono);
+  cursor: pointer;
+  transition: border-color .15s ease, background .15s ease, color .15s ease;
 }
-#rewards-dialog button:disabled { opacity: .5; }
-#rewards-price { width: 110px; }
+#rewards-dialog button:hover:not(:disabled) { border-color: var(--lime); color: var(--lime); background: rgba(216, 255, 68, .06); }
+#rewards-dialog button:disabled { opacity: .45; cursor: not-allowed; }
+#rewards-dialog .modal-close { top: 14px; right: 14px; }
+#rewards-dialog .modal-close button { width: 34px; height: 34px; min-height: 0; padding: 0; }
+#rewards-dialog #rewards-wallet { border-color: rgba(216, 255, 68, .5); background: var(--lime); color: #10160a; font-weight: 800; }
+#rewards-dialog #rewards-wallet:hover:not(:disabled) { background: #e4ff6a; color: #10160a; }
+#rewards-dialog #rewards-public { border-color: rgba(120, 217, 232, .45); color: var(--cyan); }
+#rewards-dialog .code-row { display: flex; gap: 8px; flex-wrap: wrap; }
+#rewards-dialog #rewards-id { flex: 1 1 200px; min-width: 0; letter-spacing: 2px; font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; }
+#rewards-dialog .rewards-settle button { flex: 1 1 auto; }
+#rewards-dialog #rewards-claim { border-color: rgba(216, 255, 68, .35); color: var(--lime); }
+#rewards-dialog #rewards-results { padding: 14px 28px 0; overflow-x: auto; }
+#rewards-dialog #rewards-results:empty { display: none; }
 #rewards-dialog table { width: 100%; border-collapse: collapse; }
 #rewards-dialog :is(th, td) {
   border-bottom: 1px solid var(--line);
-  padding: 6px;
+  padding: 7px 6px;
   text-align: left;
-  font-size: 12px;
+  font-size: 11px;
   overflow-wrap: anywhere;
 }
+#rewards-dialog th { color: #7f9098; font-size: 8.5px; letter-spacing: 1.4px; text-transform: uppercase; }
+#rewards-open-btn {
+  min-height: 40px;
+  padding: 8px 14px;
+  border: 1px solid rgba(120, 217, 232, .35);
+  border-radius: 7px;
+  background: rgba(120, 217, 232, .06);
+  color: var(--cyan);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 1.1px;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+#rewards-open-btn:hover:not(:disabled) { border-color: var(--cyan); background: rgba(120, 217, 232, .14); }
+
 @media (max-width: 900px), (max-height: 740px) {
   .lobby-shell { padding-block: 8px; }
   .lobby-shell .topbar { height: auto; min-height: 44px; padding-bottom: 6px; }
@@ -1388,3 +1507,26 @@ button { color: inherit; }
 
 /* While scoped, the hip crosshair and nametags would double the reticle. */
 body.scoped #crosshair, body.scoped #kill-feed, body.scoped .nameplate { display: none; }
+
+
+/* ---- HUD icons, weapon silhouette, grenade line ---- */
+.svg-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.ico { width: 12px; height: 12px; flex: none; display: inline-block; vertical-align: -2px; }
+.level-line .ico { width: 13px; height: 13px; color: var(--lime); }
+.combat-stats small { display: inline-flex; align-items: center; gap: 5px; }
+.stat-block small .ico { width: 11px; height: 11px; color: #9aa9b1; }
+.token-stat small .ico { color: var(--gold); }
+.match-clock-label { display: inline-flex; align-items: center; gap: 5px; }
+.match-clock-label .ico { width: 10px; height: 10px; }
+.health-label { display: inline-flex; align-items: center; gap: 6px; }
+.health-label .ico { width: 13px; height: 13px; color: var(--red); }
+.sub-stat-item { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.sub-stat-item .ico { width: 10px; height: 10px; color: #6e7f88; }
+.weapon-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; }
+.weapon-silhouette { width: 96px; height: 30px; flex: none; color: var(--lime); filter: drop-shadow(0 0 6px rgba(216, 255, 68, .22)); }
+.weapon-silhouette svg { display: none; width: 100%; height: 100%; fill: currentColor; }
+.weapon-silhouette svg.on { display: block; }
+.ammo-line { display: flex; align-items: baseline; justify-content: flex-end; gap: 3px; }
+.ammo-line .ammo-ico { width: 13px; height: 13px; color: #8ea0a8; margin-right: 2px; align-self: center; }
+.grenade-line { margin-top: 4px; display: flex; align-items: center; justify-content: flex-end; gap: 5px; color: #7f9098; font-size: 8px; font-weight: 700; letter-spacing: 1px; }
+.grenade-line .ico { width: 12px; height: 12px; color: var(--gold); }
