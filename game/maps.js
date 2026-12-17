@@ -2,6 +2,7 @@
 // lighting, fog, colliders and spawn points.
 import * as THREE from 'three';
 import { WorldBuilder, makeRandom, terrainNoise } from './world.js?v=2';
+import { addProp } from './props.js?v=3';
 
 function wallAlongX(b, z, from, to, gapA, gapB, h, color, thickness = 0.7) {
   const segments = gapA === null ? [[from, to]] : [[from, gapA], [gapB, to]];
@@ -429,6 +430,293 @@ function buildAtoll(scene, ctx = {}) {
   return b;
 }
 
+
+/* -------------------------------------------------------------------------- */
+/* 4. DUST BASTION — sun-bleached sand fort: towers, ruined walls, bus wrecks   */
+/* -------------------------------------------------------------------------- */
+function buildBastion(scene, ctx = {}) {
+  const b = new WorldBuilder(scene, {
+    sky: 0x223a5e,
+    groundHeight: 0.02,
+    fogColor: 0xe6aa6d,
+    fogDensity: 0.0072,
+    hemiSky: 0xffe3bb,
+    hemiGround: 0x855636,
+    hemiIntensity: 1.12,
+    sunColor: 0xffd09a,
+    sunIntensity: 1.5,
+    sunPos: [26, 28, 18],
+    ambientColor: 0xffd7ac,
+    ambientIntensity: 0.26,
+    bounds: { minX: -31, maxX: 31, minZ: -31, maxZ: 31 },
+    playerSpawns: [new THREE.Vector3(0, 0, 25), new THREE.Vector3(-5, 0, 27)],
+    botSpawns: [
+      new THREE.Vector3(-16, 0, -23), new THREE.Vector3(24, 0, -30),
+      new THREE.Vector3(-26, 0, 14), new THREE.Vector3(26, 0, 13),
+      new THREE.Vector3(0, 0, -26)
+    ]
+  });
+
+  b.sky({ zenith: 0x1e3459, horizon: 0xf4b175, ground: 0x6d4728, sunDir: [0.55, 0.2, 0.32], sunTint: 0xffd9a6 });
+
+  const rand = makeRandom(30317);
+  const dunes = (x, z) => {
+    const r = Math.hypot(x, z);
+    const edge = Math.min(1, Math.max(0, (r - 24) / 11));
+    return terrainNoise(x * 0.72 + 4.3, z * 0.72 - 1.8, 9.1) * 1.5 * edge;
+  };
+  b.setTerrain(dunes);
+  b.terrain(104, 104, 104, dunes, 0xc89a5d, 0xf0d190, { y: 0.01, shootable: false });
+
+  // Horizon dune slabs and mesas beyond the play space.
+  const horizon = [
+    ['env_terrain_desert_01b', -66, -26, 1.45, 0.5],
+    ['env_terrain_desert_01c', 64, -38, 1.7, 2.1],
+    ['env_terrain_desert_01b', 8, -74, 1.5, 1.1],
+    ['env_terrain_desert_01c', -42, 66, 1.5, 3.4],
+    ['env_terrain_rock_desert_01b', 58, 40, 1.35, 0.8],
+    ['env_terrain_rock_desert_01c', -62, -58, 1.4, 2.6],
+  ];
+  for (const [m, x, z, s, ry] of horizon) {
+    addProp(b, m, x, z, { scale: s, rotY: ry, y: -0.5, collide: false, shootable: false });
+  }
+
+  // Corner towers of the fort.
+  addProp(b, 'bld_tower_main_02a', 11.7, 11.7, { scale: 0.55, rotY: 0.08 });
+  addProp(b, 'bld_tower_main_01a', -11.7, 11.7, { scale: 0.6, rotY: Math.PI });
+  addProp(b, 'bld_tower_main_01b', -11.7, -11.7, { scale: 0.6, rotY: Math.PI });
+  addProp(b, 'bld_tower_main_01a', 11.7, -11.7, { scale: 0.58, rotY: 2.3 });
+
+  // Crenellated walls with a gate on every side.
+  const walls = [
+    ['bld_wall_straight_01c', -8.7, -12, Math.PI, 0.47],
+    ['bld_wall_straight_01d', 8.7, -12, 0, 0.5],
+    ['bld_wall_straight_01e', -8.8, 12, 0, 0.5],
+    ['bld_wall_straight_01a', 8.8, 12, Math.PI, 0.5],
+    ['bld_wall_straight_01b', 12, -8.6, -Math.PI / 2, 0.5],
+    ['bld_wall_straight_01d', 12, 8.8, Math.PI / 2, 0.46],
+    ['bld_wall_straight_01a', -12, -8.4, Math.PI / 2, 0.55],
+    ['bld_wall_straight_01b', -12, 8.4, -Math.PI / 2, 0.55],
+  ];
+  for (const [m, x, z, ry, s] of walls) addProp(b, m, x, z, { scale: s, rotY: ry, dy: -0.06 });
+
+  // Courtyard: market deck, flag, washing line and cover.
+  addProp(b, 'wooden_floor_01c', 0, 1.6, { scale: 0.62, rotY: 0.06, dy: 0.02, collide: false, shootable: false });
+  addProp(b, 'wooden_floor_01a', -6.4, -5.4, { scale: 0.55, rotY: 0.5, dy: 0.02, collide: false, shootable: false });
+  addProp(b, 'wooden_floor_01b', 6.3, 4.6, { scale: 0.85, rotY: -0.4, dy: 0.02, collide: false, shootable: false });
+  addProp(b, 'wooden_floor_01e', 6.6, 3.4, { scale: 0.5, rotY: 1.2, dy: 0.03, collide: false, shootable: false });
+  addProp(b, 'prop_flag_01a', 0, 2.2, { scale: 1.3, rotY: 0.2, collide: false, shootable: false });
+  addProp(b, 'prop_washing_comp', -8.7, -7.3, { scale: 1.05, rotY: 0.65 });
+
+  crateStack(b, 0.2, -1.6, 2, 1.5, 0xa87f4f);
+  crateStack(b, -3.3, -3.4, 1, 1.4, 0x9c7446);
+  crateStack(b, 3.4, -4.6, 1, 1.4, 0xa87f4f);
+  b.box(0, 0.5, 5.9, 3.2, 1.0, 0.9, 0xb58a56, { collide: true, rotY: 0.15 });
+
+  // Camp in the south-east corner.
+  addProp(b, 'prop_fireplace_01a', 8.4, 8.3, { scale: 1.6, dy: 0.02, collide: false, shootable: false });
+  addProp(b, 'prop_cauldron_01a', 7.2, 8.9, { scale: 1.3 });
+
+  const barrels = [
+    [-4.7, 4.6, 0.4, 1.0], [4.9, -2.6, 1.1, 1.05], [-2.6, -7.6, 0.2, 0.95],
+    [2.8, 6.9, 2.0, 0.9], [-9.4, 2.6, 0.9, 1.0], [9.3, -5.4, 0.3, 1.0],
+    [5.2, 8.0, 0.5, 1.0], [5.7, 9.0, 2.2, 0.9],
+  ];
+  for (const [x, z, ry, s] of barrels) addProp(b, 'prop_barrel_01a', x, z, { scale: s, rotY: ry });
+
+  // Outside: wrecked buses, dry-docked raft, rock outcrops.
+  addProp(b, 'bus_01a', 17.8, 5.0, { scale: 1.05, rotY: 1.15, rotZ: 0.07, dy: -0.18, recolor: 0xb98548 });
+  addProp(b, 'bus_01b', -18.2, -5.4, { scale: 0.92, rotY: -0.38, rotZ: -0.05, dy: -0.12, recolor: 0xa8573a });
+  addProp(b, 'wehicule_raft_01a', -18.6, 14.2, { scale: 1.35, rotY: 0.6 });
+
+  const rocks = [
+    ['env_terrain_rock_desert_01b', 23.0, -21.5, 0.62, 2.3],
+    ['env_terrain_rock_desert_01c', 23.4, 22.0, 0.72, 0.4],
+    ['env_terrain_rock_desert_01c', -23.6, -22.4, 0.75, 2.9],
+    ['env_terrain_rock_desert_01b', -24.0, 23.0, 0.55, 1.2],
+    ['env_terrain_rock_desert_01d', 16.2, 21.6, 1.4, 0.8],
+    ['env_terrain_rock_desert_01d', -21.0, -13.2, 1.2, 2.0],
+    ['env_rocks_sand_01c', -18.6, -18.2, 0.85, 0.4],
+    ['env_rocks_sand_01c', 20.4, -12.0, 0.75, 1.7],
+    ['env_rocks_sand_01c', 18.6, 14.6, 0.6, 2.6],
+    ['env_rocks_sand_01a', 16.6, -1.6, 1.15, 0.9],
+    ['env_rocks_sand_01a', -16.2, 8.2, 1.05, 2.2],
+    ['env_rocks_sand_01a', 9.8, 21.8, 0.9, 0.4],
+    ['env_rocks_p_flat_01b', 13.2, 20.0, 0.75, 0.5],
+    ['env_rocks_p_flat_01b', -17.4, 2.4, 0.7, 1.6],
+  ];
+  for (const [m, x, z, s, ry] of rocks) addProp(b, m, x, z, { scale: s, rotY: ry });
+
+  // Dead trees, cacti and tufts of dry grass.
+  addProp(b, 'env_plants_tree_01a', -21.4, 4.2, { scale: 0.85, rotY: 0.7 });
+  addProp(b, 'env_plants_tree_01b', 21.2, -10.4, { scale: 0.62, rotY: 2.1 });
+  addProp(b, 'env_plants_tree_01b', -9.5, -24.6, { scale: 0.5, rotY: 0.3 });
+
+  const cacti = [
+    ['env_plants_cactus_01c', 17.9, 17.2, 1.5, 0.4], ['env_plants_cactus_01b', 19.0, -1.8, 1.5, 2.0],
+    ['env_plants_cactus_01c', -15.4, -12.8, 1.25, 1.1], ['env_plants_cactus_01b', -24.6, 1.2, 1.6, 0.2],
+    ['env_plants_cactus_01a', 6.2, 22.9, 1.4, 0.8], ['env_plants_cactus_dry_01c', -15.2, 18.0, 1.3, 1.9],
+    ['env_plants_cactus_01a', 24.2, 6.4, 1.5, 0.3], ['env_plants_cactus_dry_01c', 12.4, -22.6, 1.2, 2.3],
+  ];
+  for (const [m, x, z, s, ry] of cacti) addProp(b, m, x, z, { scale: s, rotY: ry, collide: false, shootable: false });
+
+  for (let i = 0; i < 30; i++) {
+    const a = rand() * Math.PI * 2;
+    const d = 14 + rand() * 15.5;
+    const x = Math.cos(a) * d;
+    const z = Math.sin(a) * d;
+    if (Math.abs(x) < 13 && Math.abs(z) < 13) continue;
+    addProp(b, rand() > 0.35 ? 'env_plants_grass_dry_01c' : 'env_plants_grass_01a', x, z, {
+      scale: 1.1 + rand() * 0.9, rotY: rand() * 6.28, collide: false, shootable: false,
+    });
+  }
+
+  for (const [x, z, ry, s] of [[-15.6, -8.2, 0.6, 1.0], [15.2, 18.8, 2.1, 0.9], [8.2, -8.6, 1.2, 0.95]]) {
+    addProp(b, 'prop_barrel_01a', x, z, { scale: s, rotY: ry, rotZ: 1.45, dy: 0.55, collide: false, shootable: false });
+  }
+  addProp(b, 'wooden_floor_01e', 10.8, -7.6, { scale: 0.55, rotY: 0.9, rotX: 0.08, dy: 0.12, collide: false, shootable: false });
+  addProp(b, 'animal_bird_01a', -8.7, -12, { scale: 2.6, y: 5.2, rotY: 0.4, collide: false, shootable: false });
+
+  // High clouds.
+
+  return b;
+}
+
+/* -------------------------------------------------------------------------- */
+/* 5. BUS GRAVEYARD — stranded desert convoy ringed by mesas, cacti and wrecks  */
+/* -------------------------------------------------------------------------- */
+function buildGraveyard(scene, ctx = {}) {
+  const b = new WorldBuilder(scene, {
+    sky: 0x243a55,
+    groundHeight: 0.02,
+    fogColor: 0xe9b277,
+    fogDensity: 0.0064,
+    hemiSky: 0xffe5c0,
+    hemiGround: 0x815536,
+    hemiIntensity: 1.1,
+    sunColor: 0xffce95,
+    sunIntensity: 1.6,
+    sunPos: [30, 26, -16],
+    ambientColor: 0xffd8ad,
+    ambientIntensity: 0.26,
+    bounds: { minX: -31, maxX: 31, minZ: -31, maxZ: 31 },
+    playerSpawns: [new THREE.Vector3(-5, 0, 26), new THREE.Vector3(5, 0, 27)],
+    botSpawns: [
+      new THREE.Vector3(-25, 0, -21), new THREE.Vector3(24, 0, -25),
+      new THREE.Vector3(-30, 0, 8), new THREE.Vector3(30, 0, 10),
+      new THREE.Vector3(0, 0, -28)
+    ]
+  });
+
+  b.sky({ zenith: 0x1d3357, horizon: 0xf6b57c, ground: 0x6c4729, sunDir: [0.5, 0.18, -0.3], sunTint: 0xffd8a6 });
+
+  const rand = makeRandom(515151);
+  const dunes = (x, z) => {
+    const r = Math.hypot(x, z);
+    const edge = Math.min(1, Math.max(0, (r - 20) / 14));
+    return terrainNoise(x * 0.65 - 6.2, z * 0.65 + 3.1, 6.3) * 1.9 * edge;
+  };
+  b.setTerrain(dunes);
+  b.terrain(112, 112, 112, dunes, 0xc89859, 0xf1d292, { y: 0.01, shootable: false });
+
+  const horizon = [
+    ['env_terrain_desert_01b', -70, 8, 1.5, 0.9],
+    ['env_terrain_desert_01c', 58, -46, 1.8, 1.9],
+    ['env_terrain_desert_01b', 6, -80, 1.6, 0.3],
+    ['env_terrain_rock_desert_01b', -34, 70, 1.4, 2.6],
+    ['env_terrain_rock_desert_01c', 74, 24, 1.45, 0.2],
+  ];
+  for (const [m, x, z, s, ry] of horizon) {
+    addProp(b, m, x, z, { scale: s, rotY: ry, y: -0.5, collide: false, shootable: false });
+  }
+
+  // The stranded convoy: coaches and short buses scattered across the basin.
+  const buses = [
+    ['bus_01b', -6.6, 1.2, 1.0, 0.3, 0x3f8c86, 0, -0.03],
+    ['bus_01b', 8.6, -4.6, 0.92, -1.05, 0xb98548, 0, -0.05],
+    ['bus_01a', -12.8, -9.2, 1.15, 0.95, 0xa8573a, 0.05, -0.2],
+    ['bus_01a', 12.4, 8.8, 1.1, -0.55, 0x4f7f5a, 0.1, -0.3],
+    ['bus_01a', 3.0, -14.6, 1.02, 0.18, 0xc9b083, -0.04, -0.15],
+    ['bus_01b', -11.2, 14.2, 0.9, 1.25, 0x3f8c86, -0.05, -0.12],
+    ['bus_01a', -10.6, 23.6, 1.0, -0.55, 0x6a7f4a, 0.04, -0.2],
+  ];
+  for (const [m, x, z, s, ry, col, rz, dy] of buses) {
+    addProp(b, m, x, z, { scale: s, rotY: ry, recolor: col, rotZ: rz, dy });
+  }
+
+  // Scavenger camp between the wrecks.
+  addProp(b, 'wooden_floor_01a', 0.4, 7.2, { scale: 0.6, rotY: 0.35, dy: 0.02, collide: false, shootable: false });
+  addProp(b, 'prop_flag_01a', 0.2, 7.9, { scale: 1.25, rotY: -0.4, collide: false, shootable: false });
+  addProp(b, 'prop_fireplace_01a', 1.7, 6.6, { scale: 1.6, dy: 0.02, collide: false, shootable: false });
+  addProp(b, 'prop_cauldron_01a', -0.9, 6.2, { scale: 1.3 });
+  addProp(b, 'prop_washing_comp', 2.8, 8.2, { scale: 1.0, rotY: -0.7 });
+
+  crateStack(b, -1.9, 5.2, 2, 1.5, 0xa87f4f);
+  crateStack(b, 3.6, 10.6, 1, 1.4, 0x9c7446);
+  crateStack(b, 5.9, 3.8, 1, 1.4, 0xa87f4f);
+
+  const barrels = [
+    [-2.1, 9.6, 0.4, 1.0], [-1.3, 10.5, 1.6, 0.9], [1.8, 4.8, 2.4, 1.0],
+    [-8.9, -3.0, 0.2, 1.0], [6.2, -1.6, 1.2, 1.05], [13.8, 5.4, 0.7, 0.95],
+    [-13.6, -6.4, 2.1, 1.0], [4.2, -11.0, 0.9, 1.0],
+  ];
+  for (const [x, z, ry, s] of barrels) addProp(b, 'prop_barrel_01a', x, z, { scale: s, rotY: ry });
+
+  // Mesas, boulders and flat slabs that carve the lanes.
+  const rocks = [
+    ['env_terrain_rock_desert_01c', -21.0, -2.4, 0.85, 0.3],
+    ['env_terrain_rock_desert_01c', 20.2, 15.0, 0.8, 1.25],
+    ['env_terrain_rock_desert_01b', 0.6, -21.0, 0.75, 0.15],
+    ['env_terrain_rock_desert_01b', -19.6, 19.4, 0.68, 2.2],
+    ['env_terrain_rock_desert_01c', 21.6, -16.0, 0.7, 2.4],
+    ['env_terrain_rock_desert_01d', 22.8, 2.2, 1.0, 0.6],
+    ['env_terrain_rock_desert_01d', -26.5, 27.5, 1.0, 1.9],
+    ['env_rocks_sand_01c', -9.0, -20.6, 0.9, 0.6],
+    ['env_rocks_sand_01c', 15.2, 1.4, 0.85, 1.9],
+    ['env_rocks_sand_01c', -14.2, 9.6, 0.8, 2.7],
+    ['env_rocks_sand_01c', 7.8, 18.6, 0.75, 0.2],
+    ['env_rocks_sand_01a', -16.4, -16.2, 1.25, 0.4],
+    ['env_rocks_sand_01a', 22.4, -4.2, 1.1, 1.3],
+    ['env_rocks_sand_01a', -24.4, 8.4, 1.2, 2.0],
+    ['env_rocks_p_flat_01b', -9.4, 10.4, 1.05, 0.7],
+    ['env_rocks_p_flat_01b', 15.2, -8.2, 1.0, 1.8],
+    ['env_rocks_p_flat_01b', -24.8, -10.6, 0.9, 0.2],
+  ];
+  for (const [m, x, z, s, ry] of rocks) addProp(b, m, x, z, { scale: s, rotY: ry });
+
+  // Dead trees, cacti and dry grass.
+  addProp(b, 'env_plants_tree_01b', -17.6, -13.8, { scale: 0.66, rotY: 0.8 });
+  addProp(b, 'env_plants_tree_01a', 18.2, 4.2, { scale: 0.9, rotY: 2.0 });
+  addProp(b, 'env_plants_tree_01a', -23.0, 11.6, { scale: 0.8, rotY: 0.2 });
+  addProp(b, 'env_plants_tree_01b', 15.8, -22.4, { scale: 0.6, rotY: 1.9 });
+
+  const cacti = [
+    ['env_plants_cactus_01c', -10.6, 2.4, 1.5, 0.6], ['env_plants_cactus_01b', 26.4, 26.2, 1.6, 1.2],
+    ['env_plants_cactus_01c', -24.2, -13.6, 1.35, 2.2], ['env_plants_cactus_01b', 22.6, 25.4, 1.5, 0.2],
+    ['env_plants_cactus_01a', -6.4, 24.2, 1.4, 0.9], ['env_plants_cactus_dry_01c', 6.6, 22.2, 1.3, 1.9],
+    ['env_plants_cactus_01a', 24.4, -9.2, 1.5, 0.3], ['env_plants_cactus_dry_01c', -22.8, -23.4, 1.2, 2.3],
+  ];
+  for (const [m, x, z, s, ry] of cacti) addProp(b, m, x, z, { scale: s, rotY: ry, collide: false, shootable: false });
+
+  for (let i = 0; i < 34; i++) {
+    const x = (rand() * 2 - 1) * 28;
+    const z = (rand() * 2 - 1) * 28;
+    addProp(b, rand() > 0.35 ? 'env_plants_grass_dry_01c' : 'env_plants_grass_01a', x, z, {
+      scale: 1.1 + rand() * 0.9, rotY: rand() * 6.28, collide: false, shootable: false,
+    });
+  }
+
+  for (const [x, z, ry, s] of [[1.2, 12.4, 0.7, 1.0], [-7.8, -7.6, 2.0, 0.95], [9.8, 3.2, 1.4, 0.9], [-14.8, 4.6, 0.3, 1.0]]) {
+    addProp(b, 'prop_barrel_01a', x, z, { scale: s, rotY: ry, rotZ: 1.5, dy: 0.55, collide: false, shootable: false });
+  }
+  addProp(b, 'wooden_floor_01e', -4.4, 10.6, { scale: 0.55, rotY: 0.5, rotX: 0.07, dy: 0.1, collide: false, shootable: false });
+  addProp(b, 'wooden_floor_01b', 5.6, 12.6, { scale: 0.6, rotY: -0.3, dy: 0.02, collide: false, shootable: false });
+  addProp(b, 'animal_bird_01a', 12.4, 8.8, { scale: 2.5, y: 5.4, rotY: 0.7, collide: false, shootable: false });
+
+
+  return b;
+}
+
 export const MAPS = [
   {
     id: 'foundry',
@@ -456,6 +744,24 @@ export const MAPS = [
     blurb: 'Sun-bleached sand, swaying palms and long sightlines. Bring the rifle.',
     accent: '#ffc857',
     build: buildAtoll
+  },
+  {
+    id: 'bastion',
+    name: 'DUST BASTION',
+    preview: './images/dustBastion.png',
+    tag: 'FORT / DUNES',
+    blurb: 'A sun-bleached sand fort: towered walls, bus wrecks and a flag deck in the courtyard. Four gates, plenty of cover.',
+    accent: '#ffb45e',
+    build: buildBastion
+  },
+  {
+    id: 'graveyard',
+    name: 'BUS GRAVEYARD',
+    preview: './images/busGraveyard.png',
+    tag: 'WRECKS / OPEN',
+    blurb: 'A stranded convoy ringed by mesas and cacti. Long lanes for rifles, tight bus cover for everything else.',
+    accent: '#e07a4f',
+    build: buildGraveyard
   }
 ];
 

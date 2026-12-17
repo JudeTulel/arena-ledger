@@ -2,13 +2,14 @@
 // Optional global: window.ArenaNet (loaded via <script> tags).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadDesertProps } from './props.js?v=3';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
 import { createRewards } from './rewards.js?v=18';
 import { createReferee } from './referee.js?v=1';
-import { MAPS, getMap } from './maps.js?v=3';
+import { MAPS, getMap } from './maps.js?v=7';
 import { findWalkablePath } from './navigation.js';
 import {
   DEFAULT_MIN_PLAYERS, PUBLIC_QUEUE_SIZE, MAX_ROOM_PLAYERS, MIN_ROOM_PLAYERS, QUEUE_PROTOCOL,
@@ -4282,6 +4283,7 @@ createLobbyPreviews();
 loadGameAudio();
 loadSoldierModel();
 loadWeaponModels();
+loadDesertProps();
 vfx.load();
 updateQueueUI(1);
 if (inviteCode) {
