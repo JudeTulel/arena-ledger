@@ -72,13 +72,28 @@
 
   // Self-hosted signalling (PeerServer on the VPS) + TURN relay. The game
   // falls back to the public PeerJS cloud when the relay cannot be reached.
+  // TURN credentials are short-lived (HMAC, 1 h) and fetched from the relay's
+  // /turn-cred endpoint; no secret is stored in this repository.
   var RELAY = { host: '84-12-107-131.sslip.io', port: 443, path: '/peerjs', secure: true, key: 'arena' };
-  var RELAY_ICE = [{
-    urls: ['turn:84-12-107-131.sslip.io:3478?transport=udp', 'turn:84-12-107-131.sslip.io:3478?transport=tcp',
-           'turns:84-12-107-131.sslip.io:5349?transport=tcp'],
-    username: 'arena',
-    credential: 'lusfNI7g6VnQt2KTG37G14vHYjk8'
-  }, { urls: 'stun:84-12-107-131.sslip.io:3478' }];
+  var iceServers = [{ urls: 'stun:84-12-107-131.sslip.io:3478' }];
+  var iceExpires = 0;
+  var icePromise = null;
+  function loadIceServers() {
+    if (typeof fetch !== 'function') return Promise.resolve();
+    var now = Date.now();
+    if (icePromise && now < iceExpires) return icePromise;
+    iceExpires = now + 25 * 60 * 1000;
+    icePromise = fetch('https://' + RELAY.host + '/turn-cred', { mode: 'cors', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        if (data && data.username && data.credential && data.urls && data.urls.length) {
+          iceServers = [{ urls: data.urls, username: data.username, credential: data.credential }];
+        }
+      })
+      .catch(function () { /* stay on STUN-only */ });
+    return icePromise;
+  }
+  loadIceServers();
   var useRelay = true;
   function probeRelay() {
     if (typeof fetch !== 'function') { useRelay = false; return; }
@@ -93,7 +108,7 @@
     if (!Peer) return null;
     if (!useRelay) return id ? new Peer(id) : new Peer();
     var opts = { host: RELAY.host, port: RELAY.port, path: RELAY.path, secure: RELAY.secure, key: RELAY.key,
-      config: { iceServers: RELAY_ICE, iceCandidatePoolSize: 4 } };
+      config: { iceServers: iceServers, iceCandidatePoolSize: 1 } };
     var p = id ? new Peer(id, opts) : new Peer(opts);
     p.on('error', function (err) {
       var t = err && err.type;
@@ -344,6 +359,14 @@
       return Promise.resolve(false);
     }
 
+    // Wait briefly for the TURN credentials so the first candidates can use
+    // them; if the endpoint is slow or down, continue STUN-only.
+    var ready = Promise.race([
+      loadIceServers(),
+      new Promise(function (resolve) { setTimeout(resolve, 1500); })
+    ]);
+
+    return ready.then(function () {
     return new Promise(function (resolve) {
       var settled = false;
       function finish(result) {
@@ -399,6 +422,7 @@
         }
         finish(false);
       });
+    });
     });
   }
 
