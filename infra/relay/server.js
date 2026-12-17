@@ -88,7 +88,11 @@ function makeApp() {
 }
 
 function serve(server, app, port, label) {
-  app.use(ExpressPeerServer(server, peerOptions()));
+  const peerApp = ExpressPeerServer(server, peerOptions());
+  const peerId = (client) => { try { return client.getId(); } catch (e) { return '?'; } };
+  peerApp.on('connection', (client) => console.log(`peerjs: peer up ${peerId(client)} (${label})`));
+  peerApp.on('disconnect', (client) => console.log(`peerjs: peer down ${peerId(client)} (${label})`));
+  app.use(peerApp);
   server.listen(port, () => {
     console.log(`peerjs: ${label}${path} key=${key} turn=${turnSecret ? 'on' : 'off'}`);
   });

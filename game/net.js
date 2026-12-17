@@ -70,8 +70,8 @@
   }
 
 
-  // Self-hosted signalling (PeerServer on the VPS) + TURN relay. The game
-  // falls back to the public PeerJS cloud when the relay cannot be reached.
+  // Self-hosted signalling (PeerServer on the VPS) + TURN relay. Every client
+  // uses this one relay; never mix it with the public PeerJS cloud.
   // TURN credentials are short-lived (HMAC, 1 h) and fetched from the relay's
   // /turn-cred endpoint; no secret is stored in this repository.
   var RELAY = { host: '84-12-107-131.sslip.io', port: 443, path: '/peerjs', secure: true, key: 'arena' };
