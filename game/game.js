@@ -249,6 +249,52 @@ function unlockGameAudio() {
   if (context.state === 'suspended') context.resume().catch(() => {});
 }
 
+const MUSIC_FILE = 'war_overture.mp3';
+const MUSIC_VOLUME = 0.34;
+const MUSIC_PREF_KEY = 'arena-ledger-music';
+let musicBuffer = null;
+let musicPlayer = null;
+let musicEnabled = true;
+try { musicEnabled = localStorage.getItem(MUSIC_PREF_KEY) !== 'off'; } catch (err) { /* default on */ }
+
+function musicPlaying() {
+  return !!(musicPlayer && musicPlayer.isPlaying);
+}
+
+function paintMusicToggle() {
+  const button = $('music-toggle');
+  if (!button) return;
+  button.setAttribute('aria-pressed', String(musicEnabled));
+  button.textContent = musicEnabled ? 'MUSIC ON' : 'MUSIC OFF';
+}
+
+function startMatchMusic() {
+  if (!musicEnabled || !musicBuffer) return;
+  unlockGameAudio();
+  if (!musicPlayer) {
+    musicPlayer = new THREE.Audio(audioListener);
+    musicPlayer.setBuffer(musicBuffer);
+    musicPlayer.setLoop(true);
+    musicPlayer.setVolume(MUSIC_VOLUME);
+  }
+  if (musicPlaying()) return;
+  try { musicPlayer.play(); } catch (err) { console.warn('Arena Ledger: music could not start.', err); }
+}
+
+function stopMatchMusic() {
+  if (musicPlayer && musicPlayer.isPlaying) {
+    try { musicPlayer.stop(); } catch (err) { /* already stopped */ }
+  }
+}
+
+function setMusicEnabled(enabled) {
+  musicEnabled = !!enabled;
+  try { localStorage.setItem(MUSIC_PREF_KEY, musicEnabled ? 'on' : 'off'); } catch (err) { /* ignore */ }
+  paintMusicToggle();
+  if (!musicEnabled) stopMatchMusic();
+  else if (state.started && !state.roundEnded) startMatchMusic();
+}
+
 async function loadGameAudio() {
   const loader = new THREE.AudioLoader();
   await Promise.all(Object.entries(SOUND_FILES).map(async ([name, file]) => {
@@ -259,6 +305,11 @@ async function loadGameAudio() {
       console.warn(`Arena Ledger: ${file} could not load; related sound is disabled.`, err);
     }
   }));
+  try {
+    musicBuffer = await loader.loadAsync(new URL(`./audio/${MUSIC_FILE}`, import.meta.url).href);
+  } catch (err) {
+    console.warn(`Arena Ledger: ${MUSIC_FILE} could not load; in-game music is disabled.`, err);
+  }
 }
 
 function playSound(name, entity, volume = 0.7, loop = false) {
@@ -2215,6 +2266,7 @@ function completeRespawn() {
 
 function endMatch(now = performance.now()) {
   if (!state.started || state.roundEnded) return;
+  stopMatchMusic();
   cancelGrenadeCook();
   clearPickups();
   state.started = false;
@@ -2263,6 +2315,7 @@ function endMatch(now = performance.now()) {
 }
 
 function returnToLobby() {
+  stopMatchMusic();
   rewardRound = null;
   referee.stop();
   vfx.clear();
@@ -3515,6 +3568,7 @@ function beginMatch(online) {
   if (!locked) $('resume-btn').focus({ preventScroll: true });
   if (!online) requestLock();
   updateHUD();
+  startMatchMusic();
 }
 
 function startPractice() {
@@ -4078,10 +4132,18 @@ if (inviteCode) {
   $('callsign').focus();
 }
 paintNetworkSwitch();
+paintMusicToggle();
+$('music-toggle').addEventListener('click', () => setMusicEnabled(!musicEnabled));
+document.addEventListener('keydown', (event) => {
+  if (event.code !== 'KeyM' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
+  const target = event.target;
+  if (target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable)) return;
+  setMusicEnabled(!musicEnabled);
+});
 initializeWallet().catch((error) => { console.error(error); walletNote(error.message || String(error), 'error'); });
 setInterval(() => { if (!document.hidden) { refreshWalletBalance(); refreshWalletRewards(); } }, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshWalletBalance(); refreshWalletRewards(); } });
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards, referee };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards, referee, musicState: () => ({ enabled: musicEnabled, playing: musicPlaying(), ready: !!musicBuffer, context: audioListener.context.state }) };
 requestAnimationFrame(frame);
