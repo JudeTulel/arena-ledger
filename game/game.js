@@ -113,7 +113,7 @@ const state = {
   mapId: MAPS[0].id,
   charId: 'marine',
   weaponId: 'carbine',
-  callsign: 'PILOT-' + Math.random().toString(36).slice(2, 6).toUpperCase(),
+  callsign: '',
   level: 1,
   xp: 0,
   kills: 0,
@@ -3115,7 +3115,7 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   clearNetworkListeners();
   state.queueGeneration++;
   const generation = state.queueGeneration;
-  state.callsign = ($('callsign').value || state.callsign).trim().slice(0, 16) || state.callsign;
+  if (!readCallsign()) return false;
   const publicQueue = mode === 'auto';
   state.roomCode = publicQueue ? '' : code;
   state.queueType = publicQueue ? 'public' : (rewardID ? 'paid' : 'private');
@@ -3281,6 +3281,7 @@ async function createPaidRoomDraft() {
 
 async function confirmPaidRoom() {
   if (!paidRoom.code) return;
+  if (!readCallsign()) { paidRoomStatus('Enter a callsign first.', 'error'); return; }
   const button = paidRoomEl('paid-room-confirm');
   button.disabled = true;
   paidRoomStatus('Approve the room payment in Adena…');
@@ -3318,6 +3319,7 @@ async function confirmPaidRoom() {
 
 async function createRoom() {
   if (state.queueing || state.started || state.roundEnded) return;
+  if (!readCallsign()) return;
   const minimum = Number($('room-min-players').value);
   const monetise = $('room-monetise').checked;
   const maximum = monetise ? 10 : MAX_ROOM_PLAYERS;
@@ -3340,8 +3342,22 @@ async function createRoom() {
   }
 }
 
+function readCallsign() {
+  const input = $('callsign');
+  const value = String(input.value || '').trim().slice(0, 16);
+  if (!value) {
+    $('queue-status').textContent = 'CALLSIGN REQUIRED';
+    $('queue-detail').textContent = 'Enter a callsign first.';
+    input.focus();
+    return '';
+  }
+  state.callsign = value;
+  return value;
+}
+
 async function joinRoom() {
   if (state.queueing || state.started || state.roundEnded) return;
+  if (!readCallsign()) return;
   const entered = $('room-code-input').value.trim();
   if (/^[a-z0-9]{12}$/i.test(entered)) {
     const id = entered.toLowerCase();
@@ -3518,6 +3534,7 @@ const rewards = createRewards({
   selectedMinimum: () => Number($('room-min-players').value),
   play: async (match) => {
     if (state.started || state.roundEnded || state.queueing) throw new Error('Leave the current match or queue first.');
+    if (!readCallsign()) throw new Error('Enter a callsign first.');
     if (!MAPS.some((map) => map.id === match.map)) throw new Error('Unknown arena map.');
     rewardRound = match;
     rewardRound.deaths = 0;
@@ -4057,11 +4074,8 @@ loadWeaponModels();
 vfx.load();
 updateQueueUI(1);
 if (inviteCode) {
-  $('queue-detail').textContent = `Invite code ${inviteCode} accepted — joining the room…`;
-  setTimeout(() => {
-    if (state.queueing || state.started || state.roundEnded) return;
-    joinRoom().catch((error) => console.error('invite join', error));
-  }, 600);
+  $('queue-detail').textContent = 'Invite code loaded. Enter a callsign and press JOIN ROOM.';
+  $('callsign').focus();
 }
 paintNetworkSwitch();
 initializeWallet().catch((error) => { console.error(error); walletNote(error.message || String(error), 'error'); });
