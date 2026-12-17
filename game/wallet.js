@@ -7,13 +7,17 @@
 (function (global) {
   'use strict';
 
-  // Change `current` to "mainnet" only after confirming that the realm is
-  // deployed there. This object is the single place to edit RPC, chain and realm.
+  // The single place to edit RPC, chain and realms per network. Both
+  // networks run the arena_ledger rewards realm, but their ABIs differ:
+  // Onyx Testnet predates per-room rounds (OpenPaid takes 4 arguments,
+  // rounds are fixed at 60 s), while Gno.land Mainnet takes a 5th round
+  // argument and reports the round as the last MatchStatus field.
   var NETWORK_CONFIG = {
     current: 'onyxTestnet',
     siteName: 'Arena Ledger',
     networks: {
       onyxTestnet: {
+        key: 'onyxTestnet',
         name: 'Onyx Testnet',
         networkTag: 'ONYX TESTNET',
         realmTag: 'ONYX',
@@ -21,9 +25,17 @@
         rpcUrl: 'https://rpc.onyx.testnets.gno.land:443',
         realmPath: 'gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/aimledger',
         realmUrl: 'https://onyx.testnets.gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/aimledger',
-        realmVerified: true
+        realmVerified: true,
+        rewards: {
+          realmPath: 'gno.land/r/g15kxg0rv5nf5hvjf5myc4cm2pm9c5tdzgkcum76/arena_ledger',
+          realmUrl: 'https://onyx.testnets.gno.land/r/g15kxg0rv5nf5hvjf5myc4cm2pm9c5tdzgkcum76/arena_ledger',
+          verified: true,
+          openPaidArgs: 4,
+          roundSeconds: 60
+        }
       },
       mainnet: {
+        key: 'mainnet',
         name: 'Gno.land Mainnet',
         networkTag: 'GNO.LAND MAINNET',
         realmTag: 'MAINNET',
@@ -31,7 +43,14 @@
         rpcUrl: 'https://rpc.gno.land:443',
         realmPath: 'gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/aimledger',
         realmUrl: 'https://gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/aimledger',
-        realmVerified: false
+        realmVerified: false,
+        rewards: {
+          realmPath: 'gno.land/r/g15kxg0rv5nf5hvjf5myc4cm2pm9c5tdzgkcum76/arena_ledger',
+          realmUrl: 'https://gno.land/r/g15kxg0rv5nf5hvjf5myc4cm2pm9c5tdzgkcum76/arena_ledger',
+          verified: true,
+          openPaidArgs: 5,
+          roundSeconds: 120
+        }
       }
     }
   };
@@ -39,18 +58,33 @@
   // Optional overrides for internal testing against a local node (dev/up.sh):
   //   <meta name="arena:rpc-url" content="https://<tunnel>/">
   //   <meta name="arena:chain-id" content="dev">
-  var networkOverridden = false;
-  (function applyNetworkOverrides() {
-    var read = function (name) {
-      var el = document.querySelector('meta[name="' + name + '"]');
-      return el && el.content ? el.content.trim() : '';
-    };
-    var network = NETWORK_CONFIG.networks[NETWORK_CONFIG.current];
-    var rpc = read('arena:rpc-url');
-    var chain = read('arena:chain-id');
-    if (rpc) { network.rpcUrl = rpc.replace(/\/$/, ''); networkOverridden = true; }
-    if (chain) { network.chainId = chain; networkOverridden = true; }
+  // When present they pin the session to Onyx Testnet (with the local RPC)
+  // so a devnet session is not accidentally switched to a public network.
+  function metaValue(name) {
+    var element = global.document && global.document.querySelector('meta[name="' + name + '"]');
+    return element && element.content ? element.content.trim() : '';
+  }
+  var networkOverrides = {};
+  (function initNetwork() {
+    var rpc = metaValue('arena:rpc-url');
+    var chain = metaValue('arena:chain-id');
+    if (rpc || chain) {
+      NETWORK_CONFIG.current = 'onyxTestnet';
+      networkOverrides.onyxTestnet = {
+        rpcUrl: rpc ? rpc.replace(/\/$/, '') : '',
+        chainId: chain
+      };
+      return;
+    }
+    try {
+      var saved = global.localStorage && global.localStorage.getItem('arena:network');
+      if (saved && NETWORK_CONFIG.networks[saved]) NETWORK_CONFIG.current = saved;
+    } catch (error) { /* storage unavailable */ }
   }());
+
+  function isNetworkOverridden() {
+    return !!networkOverrides[NETWORK_CONFIG.current];
+  }
 
   var GAS_FEE = '1000000ugnot';
   var GAS_WANTED = 1000000000;
@@ -61,9 +95,38 @@
   var currentNetwork = null;
 
   function selectedNetwork() {
-    var network = NETWORK_CONFIG.networks[NETWORK_CONFIG.current];
+    var key = NETWORK_CONFIG.current;
+    var network = NETWORK_CONFIG.networks[key];
     if (!network) throw new Error('Unknown network key in NETWORK_CONFIG.current.');
-    return network;
+    var override = networkOverrides[key];
+    if (!override) return network;
+    var merged = Object.assign({}, network);
+    if (merged.rewards) merged.rewards = Object.assign({}, merged.rewards);
+    if (override.rpcUrl) merged.rpcUrl = override.rpcUrl;
+    if (override.chainId) merged.chainId = override.chainId;
+    return merged;
+  }
+
+  /** Active paid-match realm details for the selected network. */
+  function getRewardsConfig() {
+    var network = selectedNetwork();
+    var rewards = network.rewards || {};
+    var overridden = isNetworkOverridden();
+    var metaRealm = metaValue('arena:rewards-realm');
+    var metaArgs = Number(metaValue('arena:openpaid-args') || 0);
+    var realmPath = (overridden && metaRealm) || rewards.realmPath || metaRealm || '';
+    return {
+      networkKey: NETWORK_CONFIG.current,
+      name: network.name,
+      networkTag: network.networkTag,
+      realmTag: network.realmTag,
+      chainId: network.chainId,
+      realmPath: realmPath,
+      realmUrl: rewards.realmUrl || '',
+      openPaidArgs: (overridden && metaArgs) || rewards.openPaidArgs || metaArgs || 4,
+      roundSeconds: rewards.roundSeconds || 60,
+      verified: rewards.verified !== false && !!realmPath
+    };
   }
 
   function getAdena() {
@@ -249,7 +312,7 @@
     var timer = controller ? setTimeout(function () { controller.abort(); }, 10000) : null;
     try {
       var response = await fetch(url, controller ? { signal: controller.signal } : undefined);
-      if (!response.ok) throw new Error('Onyx RPC returned HTTP ' + response.status + '.');
+      if (!response.ok) throw new Error('RPC returned HTTP ' + response.status + '.');
       return await response.json();
     } finally {
       if (timer) clearTimeout(timer);
@@ -263,7 +326,7 @@
     });
     var response = result && result.result && result.result.response;
     var base = response && (response.ResponseBase || response);
-    if (!base) throw new Error('Onyx RPC returned no qeval result.');
+    if (!base) throw new Error('RPC returned no qeval result.');
     if (base.Error) throw new Error(friendlyError(base.Error));
     if (!base.Data) throw new Error('The realm returned an empty read result.');
     var decoded = atob(base.Data);
@@ -308,14 +371,21 @@
   async function callRealm(func, args, send, rewardPath) {
     try {
       var configuredNetwork = selectedNetwork();
-      if (!configuredNetwork.realmVerified) {
+      if (rewardPath) {
+        var rewards = getRewardsConfig();
+        if (!rewards.verified) {
+          throw new Error(rewards.name + ' rewards realm has not been verified. Contract writes are disabled until it is confirmed on this network.');
+        }
+        if (!/^gno\.land\/r\/[a-z0-9_]+\/[a-z0-9_]+$/.test(rewardPath)) {
+          throw new Error('Invalid rewards realm configuration.');
+        }
+        if (!isNetworkOverridden() && rewardPath !== (configuredNetwork.rewards && configuredNetwork.rewards.realmPath)) {
+          throw new Error('Rewards realm does not match the selected network.');
+        }
+      } else if (!configuredNetwork.realmVerified) {
         throw new Error(configuredNetwork.name + ' realm path has not been verified. Contract writes are disabled until the realm is confirmed on this network.');
       }
       var context = await requireCurrentChain();
-      if (rewardPath && ((!networkOverridden && context.network.chainId !== 'onyx-1') ||
-          !/^gno\.land\/r\/[a-z0-9_]+\/[a-z0-9_]+$/.test(rewardPath))) {
-        throw new Error('Invalid Onyx rewards realm configuration.');
-      }
       if (typeof context.adena.DoContract !== 'function') throw new Error('Adena DoContract is unavailable. Update the extension and reconnect.');
       var response = await context.adena.DoContract({
         messages: [{
@@ -391,16 +461,29 @@
   }
 
   async function readRewardView(realm, view) {
-    if (!networkOverridden && selectedNetwork().chainId !== 'onyx-1') throw new Error('Select Onyx Testnet.');
+    if (!/^gno\.land\/r\/[a-z0-9_]+\/[a-z0-9_]+$/.test(String(realm || ''))) throw new Error('Invalid rewards realm path.');
     var result = await rpcJSON('/abci_query', {
       path: '"vm/qrender"',
       data: '0x' + utf8Hex(realm + ':' + view)
     });
     var response = result && result.result && result.result.response;
     var base = response && (response.ResponseBase || response);
-    if (!base || base.Error) throw new Error('Could not read the configured Onyx rewards realm.');
+    if (!base || base.Error) throw new Error('Could not read the configured rewards realm.');
     if (!base.Data) return '';
     return new TextDecoder().decode(Uint8Array.from(atob(base.Data), function (c) { return c.charCodeAt(0); }));
+  }
+
+  async function readPackageMeta(path) {
+    if (!/^gno\.land\/r\/[a-z0-9_]+\/[a-z0-9_]+$/.test(String(path || ''))) return null;
+    var result = await rpcJSON('/abci_query', {
+      path: '"vm/qpkgmeta_json"',
+      data: '0x' + utf8Hex(String(path))
+    });
+    var response = result && result.result && result.result.response;
+    var base = response && (response.ResponseBase || response);
+    if (!base || base.Error || !base.Data) return null;
+    var decoded = new TextDecoder().decode(Uint8Array.from(atob(base.Data), function (c) { return c.charCodeAt(0); }));
+    try { return JSON.parse(decoded); } catch (error) { return null; }
   }
 
   function disconnect() {
@@ -434,13 +517,68 @@
     global.document.querySelectorAll('[data-wallet-realm-link]').forEach(function (element) {
       element.href = network.realmUrl;
     });
+    global.document.querySelectorAll('[data-wallet-tagline]').forEach(function (element) {
+      element.textContent = 'FREE-FOR-ALL · ' + network.networkTag;
+    });
+    global.document.querySelectorAll('[data-wallet-rewards-title]').forEach(function (element) {
+      element.textContent = network.realmTag + ' MATCHES';
+    });
+    global.document.querySelectorAll('[data-wallet-rewards-card]').forEach(function (element) {
+      element.textContent = network.realmTag + ' PAID MATCH';
+    });
+    global.document.querySelectorAll('[data-wallet-rewards-kicker]').forEach(function (element) {
+      element.textContent = 'GNO · ' + network.networkTag;
+    });
+    global.document.querySelectorAll('[data-wallet-settlement-kicker]').forEach(function (element) {
+      element.textContent = network.realmTag + ' SETTLEMENT';
+    });
+    global.document.querySelectorAll('[data-wallet-review-result]').forEach(function (element) {
+      element.textContent = 'REVIEW ' + network.realmTag + ' RESULT';
+    });
+    global.document.querySelectorAll('[data-wallet-settlement-note]').forEach(function (element) {
+      element.textContent = 'Signatures are recorded on ' + network.name + '. Prizes stay claimable from the ' + network.realmTag + ' panel after this window closes.';
+    });
     var footer = global.document.querySelector('[data-wallet-network-footer]');
     if (footer) footer.textContent = 'DEMO TOKENS STAY LOCAL · REALM CREDITS LIVE ON ' + network.networkTag;
+  }
+
+  var networkListeners = [];
+  function persistNetwork(key) {
+    try { global.localStorage && global.localStorage.setItem('arena:network', key); } catch (error) { /* ignore */ }
+  }
+  function notifyNetworkChange() {
+    var detail = { key: NETWORK_CONFIG.current, network: selectedNetwork(), rewards: getRewardsConfig() };
+    networkListeners.slice().forEach(function (listener) {
+      try { listener(detail); } catch (error) { /* listener failure must not block the switch */ }
+    });
+  }
+  function setNetwork(key) {
+    if (!NETWORK_CONFIG.networks[key]) throw new Error('Unknown network: ' + key + '.');
+    if (NETWORK_CONFIG.current === key) return selectedNetwork();
+    NETWORK_CONFIG.current = key;
+    persistNetwork(key);
+    disconnect();
+    applyNetworkMetadata();
+    notifyNetworkChange();
+    return selectedNetwork();
+  }
+  function toggleNetwork() {
+    var keys = Object.keys(NETWORK_CONFIG.networks);
+    var next = keys[(keys.indexOf(NETWORK_CONFIG.current) + 1) % keys.length];
+    return setNetwork(next);
+  }
+  function onNetworkChange(listener) {
+    if (typeof listener === 'function') networkListeners.push(listener);
   }
 
   global.ArenaWallet = {
     NETWORK_CONFIG: NETWORK_CONFIG,
     getNetworkConfig: function () { return selectedNetwork(); },
+    getNetworkKey: function () { return NETWORK_CONFIG.current; },
+    getRewardsConfig: getRewardsConfig,
+    setNetwork: setNetwork,
+    toggleNetwork: toggleNetwork,
+    onNetworkChange: onNetworkChange,
     getAddress: function () { return currentAddress; },
     getShortAddress: function () { return shorten(currentAddress); },
     isConnected: function () { return !!currentAddress; },
@@ -452,7 +590,8 @@
     verifyConnectedAddress: verifyConnectedAddress,
     claim: claim,
     callRealm: callRealm,
-    readRewardView: readRewardView
+    readRewardView: readRewardView,
+    readPackageMeta: readPackageMeta
   };
   applyNetworkMetadata();
 })(typeof window !== 'undefined' ? window : this);

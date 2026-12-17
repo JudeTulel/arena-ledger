@@ -1,13 +1,22 @@
-// Set this to the path of the deployed and funded Onyx arena_rewards realm.
-// An empty value keeps the existing demo paths available.
-const REWARDS_REALM = document.querySelector('meta[name="arena:rewards-realm"]').content.trim();
+// Paid-match realm client. The deployed realm differs per network: Onyx
+// Testnet predates per-room rounds (OpenPaid takes 4 arguments, rounds are
+// fixed at 60 s, MatchStatus has 14 fields), while Gno.land Mainnet takes a
+// 5th round argument and reports the round as the 15th field. The active
+// network is owned by ArenaWallet; everything below reads it per call.
 const LEGACY_ENTRY = 2000;
 const PUBLIC_ENTRY = 2_000_000;
 const MAX_ENTRY = 1_000_000_000_000;
 const $ = (id) => document.getElementById(id);
 const el = (id) => document.getElementById(id);
-  // How many arguments the deployed OpenPaid takes: 4 before per-room rounds.
-  const OPENPAID_ARGS = Number(document.querySelector('meta[name="arena:openpaid-args"]')?.content || 4) || 4;
+const metaContent = (name) => (document.querySelector(`meta[name="${name}"]`)?.content || '').trim();
+function rewardsConfig() {
+  const wallet = window.ArenaWallet;
+  if (wallet && typeof wallet.getRewardsConfig === 'function') return wallet.getRewardsConfig();
+  const args = Number(metaContent('arena:openpaid-args') || 4) || 4;
+  return { realmPath: metaContent('arena:rewards-realm'), openPaidArgs: args, roundSeconds: 60, verified: true,
+    name: 'Gno', networkTag: 'GNO', realmTag: 'GNO', chainId: '', networkKey: '' };
+}
+const rewardRealm = () => rewardsConfig().realmPath || '';
 const validCode = (code) => /^[a-z0-9]{12}$/.test(code);
 const now = () => Math.floor(Date.now() / 1000);
 const formatGnot = (ugnot) => (ugnot / 1e6).toFixed(6);
@@ -39,28 +48,28 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
 
   function code() {
     const value = input.value.trim().toLowerCase();
-    if (!validCode(value)) throw new Error('Enter a 12-character Onyx match code.');
+    if (!validCode(value)) throw new Error('Enter a 12-character match code.');
     return value;
   }
 
   async function read(view) {
-    if (!REWARDS_REALM) throw new Error('An Onyx rewards realm has to be deployed and configured first.');
-    return window.ArenaWallet.readRewardView(REWARDS_REALM, view);
+    if (!rewardRealm()) throw new Error('No rewards realm is configured for this network.');
+    return window.ArenaWallet.readRewardView(rewardRealm(), view);
   }
 
   async function address() {
     const wallet = window.ArenaWallet;
     const account = wallet.getAddress();
     if (!account || !(await wallet.verifyConnectedAddress(account))) {
-      throw new Error('Connect the wallet you want to use on Onyx Testnet.');
+      throw new Error('Connect the wallet you want to use on ' + rewardsConfig().name + '.');
     }
     return account;
   }
 
   async function transaction(name, args = [], payment = '') {
-    if (!REWARDS_REALM) throw new Error('An Onyx rewards realm has to be deployed and configured first.');
+    if (!rewardRealm()) throw new Error('No rewards realm is configured for this network.');
     await address();
-    const result = await window.ArenaWallet.callRealm(name, args, payment, REWARDS_REALM);
+    const result = await window.ArenaWallet.callRealm(name, args, payment, rewardRealm());
     if (!result.ok) throw new Error(result.error);
     status(result.message);
     return result;
@@ -80,16 +89,16 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
 
   async function load(id) {
     const fields = (await read(id)).split('|');
-    if (fields.length < 12 || fields.length > 15) throw new Error('Onyx match not found.');
+    if (fields.length < 12 || fields.length > 15) throw new Error('Match not found.');
     const [host, map, minimum, joinUntil, starts, voteUntil, boost, closed, addresses, result, proposal, publicRoom, price = String(LEGACY_ENTRY), basePool, roundField] = fields;
     const entry = Number(price);
-    if (!Number.isSafeInteger(entry) || entry < 1 || entry > MAX_ENTRY) throw new Error('Invalid Onyx entry price.');
+    if (!Number.isSafeInteger(entry) || entry < 1 || entry > MAX_ENTRY) throw new Error('Invalid entry price.');
     const roster = addresses.split(',');
     // Older realms took a 40% share from every room and omitted the base pool.
     const prizePool = basePool === undefined ? roster.length * (entry - Math.floor(entry * 40 / 100)) : Number(basePool);
-    if (!Number.isSafeInteger(prizePool) || prizePool < 0 || prizePool > roster.length * entry) throw new Error('Invalid Onyx prize pool.');
+    if (!Number.isSafeInteger(prizePool) || prizePool < 0 || prizePool > roster.length * entry) throw new Error('Invalid prize pool.');
     // Realms older than the per-room round length omitted the last field.
-    const round = Number(roundField) > 0 ? Number(roundField) : 60;
+    const round = Number(roundField) > 0 ? Number(roundField) : (rewardsConfig().roundSeconds || 60);
     match = { id, host, map, minimum: Number(minimum), joinUntil: Number(joinUntil), starts: Number(starts),
       voteUntil: Number(voteUntil), boost: Number(boost), closed: closed === '1', roster, result, proposal, publicRoom: publicRoom === 'true', entry, prizePool, round };
     if (pendingOpen === id) pendingOpen = '';
@@ -131,7 +140,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   function render() {
     const selected = input.value.trim().toLowerCase();
     const awaitingOpen = pendingOpen && selected === pendingOpen;
-    if (el('rewards-public')) el('rewards-public').disabled = !REWARDS_REALM || !!awaitingOpen;
+    if (el('rewards-public')) el('rewards-public').disabled = !rewardRealm() || !!awaitingOpen;
     if (!match || selected !== match.id) {
       for (const id of ['rewards-join', 'rewards-play', 'rewards-vote', 'rewards-dispute', 'rewards-expire']) {
         if (el(id)) el(id).disabled = true;
@@ -144,7 +153,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     const seated = match.roster.includes(account);
     const time = now();
     const table = scoreTable();
-    const ended = match.starts && time >= match.starts + 60;
+    const ended = match.starts && time >= match.starts + match.round;
     const deadline = match.starts ? match.voteUntil : match.joinUntil;
     el('rewards-join').textContent = seated ? `SEATED · ${formatGnot(match.entry)} GNOT` : `JOIN · ${formatGnot(match.entry)} GNOT`;
     el('rewards-join').disabled = seated || match.closed || !!match.starts || time >= deadline;
@@ -162,7 +171,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     await load(id);
     if (input.value.trim().toLowerCase() !== id) return;
     const account = window.ArenaWallet.getAddress();
-    if (account && match.roster.includes(account) && match.starts && !match.closed && now() >= match.starts + 60) {
+    if (account && match.roster.includes(account) && match.starts && !match.closed && now() >= match.starts + match.round) {
       ballot = { id: match.id, account, value: await read(`ballot/${match.id}/${account}`) };
     }
     render();
@@ -172,7 +181,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       status(match.result ? 'Result settled. Winners can claim GNOT.' : 'Match expired. Entrants can claim refunds.');
     } else if (!match.starts) {
       status(`${match.roster.length} seated · minimum ${match.minimum}. Share match code ${match.id}.`);
-    } else if (now() < match.starts + 60) {
+    } else if (now() < match.starts + match.round) {
       status('Roster locked. Enter the arena to play.');
     } else if (now() >= match.voteUntil) {
       status('Approval window expired. Close this match to release refunds.');
@@ -224,19 +233,37 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     if (dialog.open && match?.id === id && !busy) render();
   }
 
-  function open(id = '') {
+  let parkedSeen = { key: '', message: '' };
+  async function parkedMessage() {
+    const cfg = rewardsConfig();
+    const cacheKey = cfg.networkKey + '|' + cfg.realmPath;
+    if (parkedSeen.key === cacheKey) return parkedSeen.message;
+    let message = '';
+    if (cfg.realmPath && window.ArenaWallet && typeof window.ArenaWallet.readPackageMeta === 'function') {
+      const info = await window.ArenaWallet.readPackageMeta(cfg.realmPath).catch(() => null);
+      if (info && info.status && info.status !== 'live' && info.status !== 'absent') {
+        message = `${cfg.name} rewards realm is parked (${info.status}): ${info.reason || 'waiting for approval'}.`;
+      }
+    }
+    parkedSeen = { key: cacheKey, message };
+    return message;
+  }
+
+  async function open(id = '') {
     if (id) input.value = id;
     if (!dialog.open) dialog.showModal();
     render();
-    if (!REWARDS_REALM) status('Onyx reward play is awaiting realm deployment.');
-    else if (input.value) refresh().catch((error) => status(error.message));
-    if (REWARDS_REALM && !refreshTimer) refreshTimer = setInterval(async () => {
+    if (!rewardRealm()) { status('Paid match play is awaiting a realm deployment on this network.'); return; }
+    const parked = await parkedMessage();
+    if (input.value && !parked) refresh().catch((error) => status(error.message));
+    if (parked) status(parked);
+    if (rewardRealm() && !refreshTimer) refreshTimer = setInterval(async () => {
       const id = input.value.trim().toLowerCase();
       if (busy || (match?.id !== id && pendingOpen !== id) || !validCode(id)) return;
       busy = true;
       try { await refresh(); }
       catch (error) {
-        if (pendingOpen !== id || error.message !== 'Onyx match not found.') status(error.message);
+        if (pendingOpen !== id || error.message !== 'Match not found.') status(error.message);
       }
       finally { busy = false; }
     }, 4000);
@@ -247,11 +274,10 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     refreshTimer = null;
   });
   input.addEventListener('input', render);
-  bind('rewards-open-btn', () => open());
   bind('rewards-wallet', async () => {
     await connectWallet();
     const account = await address();
-    const claimable = REWARDS_REALM ? Number(await read('claim/' + account)) : 0;
+    const claimable = rewardRealm() ? Number(await read('claim/' + account)) : 0;
     status(`Connected · ${account} · Claimable ${(claimable / 1e6).toFixed(6)} GNOT`);
   });
   bind('rewards-public', quickPlay);
@@ -272,7 +298,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   bind('rewards-play', async () => {
     await load(code());
     const account = await address();
-    if (!match.roster.includes(account) || match.closed || !match.starts || now() >= match.starts + 60) {
+    if (!match.roster.includes(account) || match.closed || !match.starts || now() >= match.starts + match.round) {
       throw new Error('This wallet does not have a seat in an active round.');
     }
     dialog.close();
@@ -404,7 +430,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       `Match ${list.id} · ${formatGnot(pool)} GNOT pool · ${formatGnot(list.entry)} GNOT entry`;
     const waitLabel = waiting.length ? ` · waiting on ${waiting.slice(0, 3).join(', ')}${waiting.length > 3 ? '…' : ''}` : '';
     settlementEl('settlement-status').textContent = list.closed
-      ? (list.result ? 'Result settled on Onyx. Winners can claim.' : 'Match expired. Entrants can claim refunds.')
+      ? (list.result ? `Result settled on ${rewardsConfig().name}. Winners can claim.` : 'Match expired. Entrants can claim refunds.')
       : `${signed} of ${needed} signatures${disputed ? ` · ${disputed} disputed` : ''}${waitLabel}`;
     const mine = ballots.get(String(account || '').toLowerCase()) || '';
     const approve = settlementEl('settlement-approve');
@@ -476,7 +502,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   }
 
   async function openSettlement(id, options = {}) {
-    if (!REWARDS_REALM) return false;
+    if (!rewardRealm()) return false;
     settlement.id = String(id || '').toLowerCase();
     settlement.onDone = options.onDone || null;
     settlementEl('settlement-overlay').classList.remove('hidden');
@@ -509,15 +535,15 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     settlementEl('settlement-lobby').addEventListener('click', () => closeSettlement(true));
   }());
 
-  /** Opens a paid private room on Onyx and returns true once it is confirmed. */
-  async function openPaidRoom({ id, map, minimum, entry, round = 120 }) {
+  /** Opens a paid private room on the selected network and returns true once confirmed. */
+  async function openPaidRoom({ id, map, minimum, entry, round }) {
     try {
       const account = await address();
-          // The realm on Onyx predates the per-room round and takes four
-      // arguments. Set <meta name="arena:openpaid-args" content="5"> once a
-      // realm with the round parameter is deployed.
+      const cfg = rewardsConfig();
+      // Onyx's realm predates the per-room round and takes four arguments;
+      // mainnet takes a fifth (round seconds).
       const args = [id, map, String(minimum), String(entry)];
-      if (OPENPAID_ARGS >= 5) args.push(String(round));
+      if (cfg.openPaidArgs >= 5) args.push(String(round || cfg.roundSeconds || 120));
       const result = await transaction('OpenPaid', args, `${entry}ugnot`);
       if (result.confirmed) return true;
       // Broadcast without a receipt is normal for Adena; wait for the match.
@@ -526,7 +552,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
         return String(info.host).toLowerCase() === String(account).toLowerCase() && !info.closed ? info : null;
       });
       if (live) return true;
-      throw new Error('OpenPaid submitted but the room is not visible yet. Open it from ONYX MATCHES in a moment.');
+      throw new Error(`OpenPaid submitted but the room is not visible yet. Open it from QUICK PLAY → ${rewardsConfig().realmTag} PAID MATCH in a moment.`);
     } catch (error) {
       // Retrying a room that already reached the chain is not a failure: if the
       // caller already hosts this id, treat it as open and continue.
@@ -564,6 +590,22 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       const info = await load(String(id || '').toLowerCase());
       return info.starts ? info : null;
     }, 6));
+  }
+
+  if (window.ArenaWallet && typeof window.ArenaWallet.onNetworkChange === 'function') {
+    window.ArenaWallet.onNetworkChange(() => {
+      match = null;
+      ballot = null;
+      pendingOpen = '';
+      parkedSeen = { key: '', message: '' };
+      reports.clear();
+      if (settlement.id) closeSettlement(false);
+      input.value = '';
+      el('rewards-results').replaceChildren();
+      status('');
+      render();
+      if (dialog.open) status(`Switched to ${rewardsConfig().name}. Enter a match code or start a paid Quick Play.`);
+    });
   }
 
   return {

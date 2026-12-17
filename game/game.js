@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=12';
+import { createRewards } from './rewards.js?v=13';
 import { MAPS, getMap } from './maps.js?v=3';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -2921,7 +2921,7 @@ function updateWaitingRoomUI(count = state.roomPlayerCount) {
       : `Waiting for ${state.minPlayers - currentCount} more player(s).`);
   $('waiting-room-start-btn').disabled = !isHost || !ready;
   $('waiting-room-start-btn').textContent = isHost
-    ? (ready ? (paid ? 'START ROUND · SIGN ON ONYX' : 'CONTINUE TO GAME') : 'WAIT FOR PLAYERS')
+    ? (ready ? (paid ? `START ROUND · SIGN ON ${networkShort()}` : 'CONTINUE TO GAME') : 'WAIT FOR PLAYERS')
     : 'WAITING FOR HOST';
 }
 
@@ -3200,7 +3200,7 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
   return true;
 }
 
-/* ------------------------- paid private room (Onyx) ----------------------- */
+/* ------------------------- paid private room ----------------------------- */
 const paidRoom = { code: '', entry: 0, minimum: 3 };
 
 function paidRoomEl(id) { return $(id); }
@@ -3289,7 +3289,7 @@ async function confirmPaidRoom() {
     state.roundSeconds = Number(info?.round) || DEFAULT_ROUND_SECONDS;
     const joined = await connectToRoom(paidRoom.code, 'host', paidRoom.minimum, paidRoom.code);
     if (!joined) {
-      paidRoomStatus('Room opened on Onyx but the peer connection failed. Retry from ONYX MATCHES.', 'error');
+      paidRoomStatus(`Room opened on ${networkShort()} but the peer connection failed. Retry from QUICK PLAY → ${networkShort()} PAID MATCH.`, 'error');
       return;
     }
     showPaidRoomPanel(false);
@@ -3336,17 +3336,18 @@ async function joinRoom() {
       info = await rewards.matchInfo(id);
     } catch (error) {
       $('queue-status').textContent = 'MATCH NOT FOUND';
-      $('queue-detail').textContent = 'No Onyx match with that code.';
+      $('queue-detail').textContent = `No ${networkShort()} match with that code.`;
       return;
     }
-    if (info.closed || (info.starts && Number(info.starts) + 120 < Math.floor(Date.now() / 1000))) {
+    const infoRound = Number(info.round) || DEFAULT_ROUND_SECONDS;
+    if (info.closed || (info.starts && Number(info.starts) + infoRound < Math.floor(Date.now() / 1000))) {
       $('queue-status').textContent = 'MATCH ALREADY OVER';
-      $('queue-detail').textContent = 'That round has finished — open ONYX MATCHES to settle or claim.';
+      $('queue-detail').textContent = `That round has finished — open QUICK PLAY → ${networkShort()} PAID MATCH to settle or claim.`;
       return;
     }
     if (info.starts) {
       $('queue-status').textContent = 'ROUND IN PROGRESS';
-      $('queue-detail').textContent = 'Rejoin from ONYX MATCHES with ENTER ARENA if you hold a seat.';
+      $('queue-detail').textContent = `Rejoin via QUICK PLAY → ${networkShort()} PAID MATCH → ENTER ARENA if you hold a seat.`;
       return;
     }
     state.paidEntry = info.entry;
@@ -3369,7 +3370,7 @@ async function joinRoom() {
   const code = normalizeRoomCode(entered);
   if (!code) {
     $('queue-status').textContent = 'INVALID ROOM CODE';
-    $('queue-detail').textContent = '5 characters for free, 12 for Onyx.';
+    $('queue-detail').textContent = `5 characters for free, 12 for a paid ${networkShort()} match.`;
     $('room-code-input').focus();
     return;
   }
@@ -3493,18 +3494,18 @@ const rewards = createRewards({
   selectedMinimum: () => Number($('room-min-players').value),
   play: async (match) => {
     if (state.started || state.roundEnded || state.queueing) throw new Error('Leave the current match or queue first.');
-    if (!MAPS.some((map) => map.id === match.map)) throw new Error('Unknown Onyx arena map.');
+    if (!MAPS.some((map) => map.id === match.map)) throw new Error('Unknown arena map.');
     rewardRound = match;
     rewardRound.deaths = 0;
     selectArena(match.map);
     if (!(await connectToRoom(match.id, 'auto', match.minimum, match.id))) {
       rewardRound = null;
-      throw new Error('Could not connect to the Onyx match through PeerJS.');
+      throw new Error('Could not connect to the paid match through PeerJS.');
     }
     const wait = Math.max(0, match.starts * 1000 - Date.now());
     await new Promise((resolve) => setTimeout(resolve, wait));
     if (rewardRound !== match || !state.netReady) return;
-    const remaining = (match.starts + 60) * 1000 - Date.now();
+    const remaining = (match.starts + (match.round || DEFAULT_ROUND_SECONDS)) * 1000 - Date.now();
     if (remaining <= 0) {
       cancelQueue();
       rewardRound = null;
@@ -3552,6 +3553,19 @@ async function refreshRealmPanel() {
     refreshRealmActionState();
     return;
   }
+  const config = wallet.getNetworkConfig();
+  if (!config.realmVerified) {
+    $('realm-players').textContent = '—';
+    $('realm-runs').textContent = '—';
+    $('realm-pool').textContent = '—';
+    $('realm-credits').textContent = '—';
+    $('wallet-address').textContent = wallet.isConnected()
+      ? 'CONNECTED · ' + wallet.getShortAddress()
+      : 'WALLET DISCONNECTED';
+    setWalletStatus(`Aim Ledger credits live on Onyx Testnet only. Paid matches settle on ${config.name}.`);
+    refreshRealmActionState();
+    return;
+  }
   try {
     const realm = await wallet.status();
     $('realm-players').textContent = String(realm.players);
@@ -3563,7 +3577,7 @@ async function refreshRealmPanel() {
       setWalletStatus(realm.poolUgnot > 0 ? 'Wallet connected. Realm data is live.' : 'Wallet connected. Aim Ledger’s prize pool is empty.', 'success');
     } else {
       $('wallet-address').textContent = 'WALLET DISCONNECTED';
-      setWalletStatus('Live Onyx realm · connect Adena to view your credits.');
+      setWalletStatus('Live Aim Ledger realm · connect Adena to view your credits.');
     }
   } catch (error) {
     $('realm-players').textContent = '—';
@@ -3577,6 +3591,58 @@ async function refreshRealmPanel() {
   }
   refreshRealmActionState();
 }
+function networkShort() {
+  return window.ArenaWallet?.getNetworkConfig?.().realmTag || 'ONYX';
+}
+
+function paintNetworkSwitch() {
+  const wallet = window.ArenaWallet;
+  if (!wallet || typeof wallet.getNetworkKey !== 'function') return;
+  const current = wallet.getNetworkKey();
+  document.querySelectorAll('[data-network-option]').forEach((button) => {
+    button.setAttribute('aria-pressed', String(button.getAttribute('data-network-option') === current));
+  });
+}
+
+function switchNetwork(key) {
+  const wallet = window.ArenaWallet;
+  if (!wallet || typeof wallet.setNetwork !== 'function') return;
+  if (wallet.getNetworkKey() === key) return;
+  if (state.started || state.roundEnded || state.queueing) {
+    if (state.queueing) {
+      $('queue-status').textContent = 'LEAVE THE ROOM FIRST';
+      $('queue-detail').textContent = 'Switch networks from the lobby before queueing or hosting.';
+    }
+    return;
+  }
+  try {
+    const network = wallet.setNetwork(key);
+    paintNetworkSwitch();
+    if (paidRoom.code) {
+      paidRoom.code = '';
+      paidRoomEl('paid-room-stage').classList.add('hidden');
+      paidRoomStatus('');
+    }
+    $('queue-status').textContent = '';
+    $('queue-detail').textContent = '';
+    setWalletStatus(`Switched to ${network.name}. Connect Adena on ${network.chainId} to play paid matches.`);
+    refreshRealmPanel();
+  } catch (error) {
+    setWalletStatus(error.message || String(error), 'error');
+  }
+}
+
+document.querySelectorAll('[data-network-option]').forEach((button) => {
+  button.addEventListener('click', () => switchNetwork(button.getAttribute('data-network-option')));
+});
+
+if (window.ArenaWallet && typeof window.ArenaWallet.onNetworkChange === 'function') {
+  window.ArenaWallet.onNetworkChange(() => {
+    paintNetworkSwitch();
+    paidRoomWalletLabel();
+  });
+}
+
 async function initializeWallet() {
   const wallet = window.ArenaWallet;
   if (!wallet) {
@@ -3607,7 +3673,7 @@ async function connectAdena() {
       return false;
     }
     $('wallet-address').textContent = 'CONNECTED · ' + result.shortAddress;
-    setWalletStatus('Wallet linked. Checking the live Onyx realm…', 'success');
+    setWalletStatus('Wallet linked. Checking the live realm…', 'success');
     await refreshRealmPanel();
     return true;
   } catch (error) {
@@ -3924,6 +3990,7 @@ if (inviteCode) {
     joinRoom().catch((error) => console.error('invite join', error));
   }, 600);
 }
+paintNetworkSwitch();
 initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
 
 // Small inspection surface for demos and automated smoke tests.

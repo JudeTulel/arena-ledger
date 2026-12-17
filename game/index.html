@@ -14,7 +14,7 @@
   <meta name="gnoconnect:chainid" content="onyx-1" />
   <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=33" />
+  <link rel="stylesheet" href="./style.css?v=34" />
   <script type="importmap">
   {
     "imports": {
@@ -132,11 +132,14 @@
       <header class="topbar">
         <a class="brand-lockup" href="#" aria-label="Arena Ledger home">
           <span class="brand-mark brand-mark-large">A<span>L</span></span>
-          <span><strong>ARENA <b>LEDGER</b></strong><small>FREE-FOR-ALL · ONYX TESTNET</small></span>
+          <span><strong>ARENA <b>LEDGER</b></strong><small data-wallet-tagline>FREE-FOR-ALL · ONYX TESTNET</small></span>
         </a>
         <div class="topbar-right">
           <div class="network-pill"><i></i><strong data-wallet-network-name>ONYX TESTNET</strong><b data-wallet-chain-id>onyx-1</b></div>
-          <button class="wallet-top-btn" id="rewards-open-btn" type="button">ONYX MATCHES</button>
+          <div class="network-switch" id="network-switch" role="group" aria-label="Match network">
+            <button type="button" data-network-option="onyxTestnet" aria-pressed="true">ONYX</button>
+            <button type="button" data-network-option="mainnet" aria-pressed="false">MAINNET</button>
+          </div>
           <button id="wallet-connect-btn" class="wallet-top-btn" type="button">CONNECT ADENA</button>
         </div>
       </header>
@@ -158,7 +161,7 @@
             </div>
             <label class="room-min-field" for="room-min-players"><span>MIN PLAYERS</span><input id="room-min-players" type="number" min="3" max="100" step="1" value="3" /></label>
             <button id="host-room-btn" type="button">CREATE ROOM</button>
-            <label class="room-monetise"><input id="room-monetise" type="checkbox" /> Monetise room (Onyx)</label>
+            <label class="room-monetise"><input id="room-monetise" type="checkbox" /> Monetise room (<span data-wallet-network-short>ONYX</span>)</label>
             <div id="paid-room-panel" class="paid-room-panel hidden">
               <label class="paid-room-price" for="paid-room-price"><span>ENTRY PRICE (GNOT)</span>
                 <input id="paid-room-price" type="text" inputmode="decimal" value="0.0025" autocomplete="off" />
@@ -171,7 +174,7 @@
                   <strong id="paid-room-code">-------------</strong>
                   <button id="paid-room-copy" type="button">COPY</button>
                 </div>
-                <button id="paid-room-confirm" type="button" class="paid-room-confirm">CONFIRM &amp; OPEN ON ONYX</button>
+                <button id="paid-room-confirm" type="button" class="paid-room-confirm">CONFIRM &amp; OPEN ON <span data-wallet-network-short>ONYX</span></button>
               </div>
               <p id="paid-room-status" class="paid-room-status" role="status" aria-live="polite"></p>
             </div>
@@ -285,7 +288,7 @@
     <header class="modal-head">
       <span class="modal-kicker">MATCHMAKING</span>
       <h2 id="multiplayer-entry-title">QUICK PLAY</h2>
-      <p class="modal-lead">Pick how you want to drop in. A free room fills to five operators and launches by itself; an Onyx room takes 2 GNOT each and pays the top three on chain.</p>
+      <p class="modal-lead">Pick how you want to drop in. A free room fills to five operators and launches by itself; a paid room takes 2 GNOT each and pays the top three on chain.</p>
     </header>
     <div class="modal-options">
       <button id="multiplayer-demo-btn" class="option-card" type="button">
@@ -299,7 +302,7 @@
       <button id="multiplayer-reward-btn" class="option-card" type="button">
         <span class="option-glyph paid" aria-hidden="true">◈</span>
         <span class="option-copy">
-          <strong>ONYX PAID MATCH</strong>
+          <strong data-wallet-rewards-card>ONYX PAID MATCH</strong>
           <small>2 GNOT entry · winners split the pool · signatures settle it on Gno</small>
         </span>
         <span class="option-tag paid">2 GNOT</span>
@@ -309,10 +312,10 @@
   </dialog>
 
   <dialog id="rewards-dialog" class="modal-panel" aria-labelledby="rewards-title">
-    <form method="dialog" class="modal-close"><button type="submit" aria-label="Close Onyx matches">✕</button></form>
+    <form method="dialog" class="modal-close"><button type="submit" aria-label="Close paid matches">✕</button></form>
     <header class="modal-head">
-      <span class="modal-kicker">GNO · ONYX TESTNET</span>
-      <h2 id="rewards-title">ONYX MATCHES</h2>
+      <span class="modal-kicker" data-wallet-rewards-kicker>GNO · ONYX TESTNET</span>
+      <h2 id="rewards-title" data-wallet-rewards-title>ONYX MATCHES</h2>
       <p class="modal-lead">Paid rooms settle on chain: seats and entry are escrowed in GNOT, the top three split 60/30/10, and a majority of seated wallets signs the result.</p>
     </header>
     <p id="rewards-status" class="rewards-status" role="status" aria-live="polite"></p>
@@ -364,7 +367,7 @@
     <section class="settlement-box" role="dialog" aria-modal="true" aria-labelledby="settlement-title">
       <header class="settlement-head">
         <div>
-          <span class="settlement-kicker">ONYX SETTLEMENT</span>
+          <span class="settlement-kicker" data-wallet-settlement-kicker>ONYX SETTLEMENT</span>
           <h2 id="settlement-title">MATCH RESULT</h2>
           <p id="settlement-meta">Match ----- · pool 0.000000 GNOT</p>
         </div>
@@ -390,7 +393,7 @@
         <button id="settlement-claim" type="button" class="ghost hidden">Claim GNOT</button>
         <button id="settlement-lobby" type="button" class="ghost">Return to lobby</button>
       </div>
-      <p class="settlement-note">Signatures are recorded on Onyx. Prizes stay claimable from the Onyx panel after this window closes.</p>
+      <p class="settlement-note" data-wallet-settlement-note>Signatures are recorded on Onyx. Prizes stay claimable from the Onyx panel after this window closes.</p>
     </section>
   </div>
 
@@ -412,12 +415,12 @@
           <tbody></tbody>
         </table>
       </div>
-      <button id="match-end-rewards-btn" class="hidden" type="button">REVIEW ONYX RESULT</button>
+      <button id="match-end-rewards-btn" class="hidden" type="button"><span data-wallet-review-result>REVIEW ONYX RESULT</span></button>
       <button id="match-end-return-btn" type="button">RETURN TO LOBBY</button>
     </section>
   </div>
 
-  <script src="./wallet.js?v=8"></script>
-  <script type="module" src="./game.js?v=81"></script>
+  <script src="./wallet.js?v=9"></script>
+  <script type="module" src="./game.js?v=82"></script>
 </body>
 </html>
