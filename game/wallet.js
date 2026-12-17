@@ -473,6 +473,29 @@
     return new TextDecoder().decode(Uint8Array.from(atob(base.Data), function (c) { return c.charCodeAt(0); }));
   }
 
+  /** Native GNOT balance of an address (ugnot), read from auth/accounts. */
+  async function readBalance(address) {
+    var target = address || currentAddress;
+    if (!target) return 0;
+    if (!/^g1[a-z0-9]+$/.test(target)) throw new Error('The connected account address is not a valid Gno address.');
+    var result = await rpcJSON('/abci_query', { path: '"auth/accounts/' + target + '"' });
+    var response = result && result.result && result.result.response;
+    var base = response && (response.ResponseBase || response);
+    if (!base) return 0;
+    if (base.Error) throw new Error(friendlyError(base.Error));
+    if (!base.Data) return 0;
+    var decoded = new TextDecoder().decode(Uint8Array.from(atob(base.Data), function (c) { return c.charCodeAt(0); }));
+    try {
+      var account = JSON.parse(decoded);
+      var record = account.BaseAccount || account.base_account || account;
+      var coins = String(record.coins || record.Coins || '');
+      var match = /(\d+)ugnot/.exec(coins);
+      return match ? Number(match[1]) : 0;
+    } catch (error) {
+      return 0;
+    }
+  }
+
   async function readPackageMeta(path) {
     if (!/^gno\.land\/r\/[a-z0-9_]+\/[a-z0-9_]+$/.test(String(path || ''))) return null;
     var result = await rpcJSON('/abci_query', {
@@ -591,6 +614,7 @@
     claim: claim,
     callRealm: callRealm,
     readRewardView: readRewardView,
+    readBalance: readBalance,
     readPackageMeta: readPackageMeta
   };
   applyNetworkMetadata();

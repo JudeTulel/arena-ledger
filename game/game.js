@@ -3526,71 +3526,56 @@ $('multiplayer-reward-btn').addEventListener('click', () => {
 $('match-end-rewards-btn').addEventListener('click', () => rewards.open(rewardRound?.id));
 
 let walletActionBusy = false;
-function setWalletStatus(message, tone = '') {
-  const status = $('wallet-status');
-  status.textContent = message;
-  status.className = 'wallet-status' + (tone ? ' ' + tone : '');
+let walletNoteTimer = 0;
+function walletNote(message, tone = '') {
+  const note = $('wallet-note');
+  if (!note) return;
+  clearTimeout(walletNoteTimer);
+  note.textContent = message || '';
+  note.className = 'wallet-note' + (tone ? ' ' + tone : '') + (message ? ' show' : '');
+  if (message) walletNoteTimer = setTimeout(() => note.classList.remove('show'), 6500);
 }
-function refreshRealmActionState() {
-  const wallet = window.ArenaWallet;
-  const connected = !!(wallet && wallet.isConnected());
-  const credits = Number($('realm-credits').textContent);
-  const poolGnot = Number($('realm-pool').textContent);
-  const requested = Number($('claim-credits').value);
-  const poolCoversClaim = Number.isFinite(poolGnot) && poolGnot >= (requested / 100) * 0.001;
-  $('realm-claim-btn').disabled = !connected || walletActionBusy || !Number.isInteger(requested) ||
-    requested < 100 || requested > 1000 || requested % 100 !== 0 || credits < requested || !poolCoversClaim;
-  const connectButton = $('wallet-connect-btn');
-  connectButton.textContent = connected ? `ADENA · ${wallet.getShortAddress()}` : 'CONNECT ADENA';
-  connectButton.disabled = walletActionBusy;
-  const paidPanel = $('paid-room-panel');
-  if (paidPanel && !paidPanel.classList.contains('hidden')) paidRoomWalletLabel();
+
+function formatWalletBalance(ugnot) {
+  const value = Number(ugnot) / 1e6;
+  if (!Number.isFinite(value)) return '—';
+  const digits = value !== 0 && Math.abs(value) < 0.01 ? 6 : Math.abs(value) < 1000 ? 4 : 2;
+  return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: digits });
 }
-async function refreshRealmPanel() {
+
+async function refreshWalletBalance() {
   const wallet = window.ArenaWallet;
-  if (!wallet) {
-    setWalletStatus('Adena integration did not load. Reload the game and try again.', 'error');
-    refreshRealmActionState();
-    return;
-  }
-  const config = wallet.getNetworkConfig();
-  if (!config.realmVerified) {
-    $('realm-players').textContent = '—';
-    $('realm-runs').textContent = '—';
-    $('realm-pool').textContent = '—';
-    $('realm-credits').textContent = '—';
-    $('wallet-address').textContent = wallet.isConnected()
-      ? 'CONNECTED · ' + wallet.getShortAddress()
-      : 'WALLET DISCONNECTED';
-    setWalletStatus(`Aim Ledger credits live on Onyx Testnet only. Paid matches settle on ${config.name}.`);
-    refreshRealmActionState();
+  const pill = $('wallet-balance');
+  if (!pill) return;
+  if (!wallet || typeof wallet.readBalance !== 'function' || typeof wallet.isConnected !== 'function' || !wallet.isConnected()) {
+    pill.classList.add('hidden');
     return;
   }
   try {
-    const realm = await wallet.status();
-    $('realm-players').textContent = String(realm.players);
-    $('realm-runs').textContent = String(realm.runs);
-    $('realm-pool').textContent = Number(realm.poolGnot).toFixed(6);
-    $('realm-credits').textContent = realm.credits == null ? '—' : String(realm.credits);
-    if (realm.address) {
-      $('wallet-address').textContent = 'CONNECTED · ' + wallet.getShortAddress();
-      setWalletStatus(realm.poolUgnot > 0 ? 'Wallet connected. Realm data is live.' : 'Wallet connected. Aim Ledger’s prize pool is empty.', 'success');
-    } else {
-      $('wallet-address').textContent = 'WALLET DISCONNECTED';
-      setWalletStatus('Live Aim Ledger realm · connect Adena to view your credits.');
-    }
+    const ugnot = await wallet.readBalance();
+    $('wallet-balance-amount').textContent = formatWalletBalance(ugnot);
+    pill.title = `Wallet balance · ${wallet.getNetworkConfig().name}`;
+    pill.classList.remove('hidden');
   } catch (error) {
-    $('realm-players').textContent = '—';
-    $('realm-runs').textContent = '—';
-    $('realm-pool').textContent = '—';
-    $('realm-credits').textContent = '—';
-    $('wallet-address').textContent = wallet.isConnected()
-      ? 'CONNECTED · ' + wallet.getShortAddress()
-      : 'WALLET DISCONNECTED';
-    setWalletStatus('Could not read the Aim Ledger realm: ' + (error.message || String(error)), 'error');
+    pill.classList.add('hidden');
   }
-  refreshRealmActionState();
 }
+
+function refreshWalletUI() {
+  const wallet = window.ArenaWallet;
+  const connected = !!(wallet && typeof wallet.isConnected === 'function' && wallet.isConnected());
+  const button = $('wallet-connect-btn');
+  if (button) {
+    button.textContent = connected && typeof wallet.getShortAddress === 'function'
+      ? `ADENA · ${wallet.getShortAddress()}`
+      : 'CONNECT ADENA';
+    button.disabled = walletActionBusy;
+  }
+  const paidPanel = $('paid-room-panel');
+  if (paidPanel && !paidPanel.classList.contains('hidden')) paidRoomWalletLabel();
+  refreshWalletBalance();
+}
+
 function networkShort() {
   return window.ArenaWallet?.getNetworkConfig?.().realmTag || 'ONYX';
 }
@@ -3616,8 +3601,9 @@ function switchNetwork(key) {
     return;
   }
   try {
-    const network = wallet.setNetwork(key);
+    wallet.setNetwork(key);
     paintNetworkSwitch();
+    refreshWalletUI();
     if (paidRoom.code) {
       paidRoom.code = '';
       paidRoomEl('paid-room-stage').classList.add('hidden');
@@ -3625,10 +3611,9 @@ function switchNetwork(key) {
     }
     $('queue-status').textContent = '';
     $('queue-detail').textContent = '';
-    setWalletStatus(`Switched to ${network.name}. Connect Adena on ${network.chainId} to play paid matches.`);
-    refreshRealmPanel();
+    walletNote(`Network: ${wallet.getNetworkConfig().name}.`);
   } catch (error) {
-    setWalletStatus(error.message || String(error), 'error');
+    walletNote(error.message || String(error), 'error');
   }
 }
 
@@ -3639,72 +3624,45 @@ document.querySelectorAll('[data-network-option]').forEach((button) => {
 if (window.ArenaWallet && typeof window.ArenaWallet.onNetworkChange === 'function') {
   window.ArenaWallet.onNetworkChange(() => {
     paintNetworkSwitch();
-    paidRoomWalletLabel();
+    refreshWalletUI();
   });
 }
 
 async function initializeWallet() {
   const wallet = window.ArenaWallet;
   if (!wallet) {
-    await refreshRealmPanel();
+    refreshWalletUI();
     return;
   }
   const restored = await wallet.restore();
-  await refreshRealmPanel();
-  if (!restored.ok && restored.reason === 'wrong-network') {
-    setWalletStatus(restored.error, 'error');
-  }
+  refreshWalletUI();
+  if (!restored.ok && restored.reason === 'wrong-network') walletNote(restored.error, 'error');
 }
+
 async function connectAdena() {
   const wallet = window.ArenaWallet;
   if (!wallet) {
-    setWalletStatus('Wallet integration unavailable. Reload the game and try again.', 'error');
+    walletNote('Wallet integration unavailable. Reload the game and try again.', 'error');
     return false;
   }
+  if (walletActionBusy) return false;
   walletActionBusy = true;
-  $('wallet-connect-btn').textContent = 'CONNECTING…';
-  $('wallet-connect-btn').disabled = true;
-  setWalletStatus('Approve the Arena Ledger connection in Adena.');
+  const button = $('wallet-connect-btn');
+  if (button) { button.textContent = 'CONNECTING…'; button.disabled = true; }
   try {
     const result = await wallet.connect();
     if (!result.ok) {
-      $('wallet-address').textContent = 'WALLET DISCONNECTED';
-      setWalletStatus(result.error, 'error');
+      walletNote(result.error, 'error');
       return false;
     }
-    $('wallet-address').textContent = 'CONNECTED · ' + result.shortAddress;
-    setWalletStatus('Wallet linked. Checking the live realm…', 'success');
-    await refreshRealmPanel();
+    walletNote(`Wallet connected · ${result.shortAddress} · ${wallet.getNetworkConfig().name}`, 'success');
     return true;
   } catch (error) {
-    setWalletStatus(error.message || String(error), 'error');
+    walletNote(error.message || String(error), 'error');
     return false;
   } finally {
     walletActionBusy = false;
-    refreshRealmActionState();
-  }
-}
-async function claimAimLedgerCredits() {
-  const wallet = window.ArenaWallet;
-  if (!wallet || !wallet.isConnected() || walletActionBusy) return;
-  const credits = Number($('claim-credits').value);
-  if (!Number.isInteger(credits) || credits < 100 || credits > 1000 || credits % 100 !== 0) {
-    setWalletStatus('Claims must be 100–1000 credits in increments of 100.', 'error');
-    return;
-  }
-  walletActionBusy = true;
-  refreshRealmActionState();
-  setWalletStatus(`Approve the ${credits}-credit claim in Adena. Review the recipient and fee there.`);
-  try {
-    const result = await wallet.claim(credits);
-    if (!result.ok) setWalletStatus(result.error, 'error');
-    else {
-      await refreshRealmPanel();
-      setWalletStatus(result.message, result.confirmed ? 'success' : '');
-    }
-  } finally {
-    walletActionBusy = false;
-    refreshRealmActionState();
+    refreshWalletUI();
   }
 }
 
@@ -3827,13 +3785,8 @@ $('waiting-room-leave-btn').addEventListener('click', () => cancelQueue());
 $('waiting-room-start-btn').addEventListener('click', () => { startHostedMatch().catch((error) => console.error('start', error)); });
 $('waiting-room-pay-btn').addEventListener('click', () => { payWaitingRoomEntry().catch((error) => console.error('pay', error)); });
 $('practice-btn').addEventListener('click', startPractice);
-$('realm-open-btn').addEventListener('click', () => $('credits-dialog').showModal());
 $('weapon-details-btn').addEventListener('click', () => $('weapon-details-dialog').showModal());
-$('wallet-connect-btn').addEventListener('click', async () => {
-  if (!(await connectAdena())) $('credits-dialog').showModal();
-});
-$('realm-claim-btn').addEventListener('click', () => { claimAimLedgerCredits().catch((error) => setWalletStatus(error.message || String(error), 'error')); });
-$('claim-credits').addEventListener('input', refreshRealmActionState);
+$('wallet-connect-btn').addEventListener('click', () => { connectAdena(); });
 $('respawn-btn').addEventListener('click', completeRespawn);
 $('topup-btn').addEventListener('click', topUpForRespawn);
 $('return-btn').addEventListener('click', returnToLobby);
@@ -3991,7 +3944,9 @@ if (inviteCode) {
   }, 600);
 }
 paintNetworkSwitch();
-initializeWallet().catch((error) => setWalletStatus(error.message || String(error), 'error'));
+initializeWallet().catch((error) => { console.error(error); walletNote(error.message || String(error), 'error'); });
+setInterval(() => { if (!document.hidden) refreshWalletBalance(); }, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshWalletBalance(); });
 
 // Small inspection surface for demos and automated smoke tests.
 window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards };

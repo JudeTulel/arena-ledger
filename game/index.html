@@ -14,7 +14,7 @@
   <meta name="gnoconnect:chainid" content="onyx-1" />
   <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=34" />
+  <link rel="stylesheet" href="./style.css?v=35" />
   <script type="importmap">
   {
     "imports": {
@@ -140,7 +140,9 @@
             <button type="button" data-network-option="onyxTestnet" aria-pressed="true">ONYX</button>
             <button type="button" data-network-option="mainnet" aria-pressed="false">MAINNET</button>
           </div>
+          <div class="wallet-balance hidden" id="wallet-balance" title="Wallet balance"><span id="wallet-balance-amount">0.00</span><small>GNOT</small></div>
           <button id="wallet-connect-btn" class="wallet-top-btn" type="button">CONNECT ADENA</button>
+          <span id="wallet-note" class="wallet-note" role="status" aria-live="polite"></span>
         </div>
       </header>
 
@@ -236,7 +238,6 @@
           <div class="queue-meter" aria-hidden="true"><span id="queue-fill"></span></div>
         </div>
         <span class="lobby-controls">WASD MOVE · SPACE JUMP · SHIFT SLIDE · MOUSE AIM</span>
-        <button class="wallet-top-btn" id="realm-open-btn" type="button" aria-haspopup="dialog">Aim Ledger credits</button>
       </footer>
     </div>
     <section id="waiting-room-screen" class="waiting-room-screen hidden" aria-label="Room waiting area">
@@ -267,21 +268,6 @@
     <form method="dialog"><button type="submit">Close</button></form>
   </dialog>
 
-  <dialog id="credits-dialog" aria-labelledby="credits-title">
-    <div class="realm-title">
-      <h2 id="credits-title">Aim Ledger credits</h2>
-      <a data-wallet-realm-link href="https://onyx.testnets.gno.land/r/g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u/aimledger" target="_blank" rel="noopener noreferrer" aria-label="Open Aim Ledger realm">↗</a>
-    </div>
-    <div id="wallet-status" class="wallet-status" role="status">Connect Adena to view your credits.</div>
-    <div id="wallet-address" class="wallet-address">WALLET DISCONNECTED</div>
-    <div class="realm-stats">
-      <div><small>YOUR CREDITS</small><strong id="realm-credits">—</strong></div>
-      <div><small>POOL · GNOT</small><strong id="realm-pool">—</strong></div>
-      <div><small>PLAYERS / RUNS</small><strong><span id="realm-players">—</span><i> / </i><span id="realm-runs">—</span></strong></div>
-    </div>
-    <div class="claim-row"><input id="claim-credits" type="number" min="100" max="1000" step="100" placeholder="100-credit increments" aria-label="Number of Aim Ledger credits to claim" /><button id="realm-claim-btn" type="button" disabled>CLAIM</button></div>
-    <form method="dialog"><button class="wallet-top-btn" type="submit">Close</button></form>
-  </dialog>
 
   <dialog id="multiplayer-entry" class="modal-panel" aria-labelledby="multiplayer-entry-title">
     <form method="dialog" class="modal-close"><button type="submit" aria-label="Close quick play">✕</button></form>
@@ -420,7 +406,7 @@
     </section>
   </div>
 
-  <script src="./wallet.js?v=9"></script>
-  <script type="module" src="./game.js?v=82"></script>
+  <script src="./wallet.js?v=10"></script>
+  <script type="module" src="./game.js?v=83"></script>
 </body>
 </html>
