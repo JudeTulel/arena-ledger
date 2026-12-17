@@ -1257,8 +1257,8 @@ function updateFollowCamera(dt, snap = false) {
     const offset = followRay.direction;
     // Rotate the boom in pitch and yaw while keeping the shoulder offset lateral.
     // Aiming tightens the shoulder offset and pulls the camera toward the head.
-    offset.set(1.15 - 0.72 * ads, 0, 4.5 - 2.75 * ads).applyEuler(camera.rotation);
-    offset.y += 0.65 - 0.45 * ads;
+    offset.set(1.15 * (1 - ads), 0, 4.5 * (1 - ads)).applyEuler(camera.rotation);
+    offset.y += 0.65 * (1 - ads);
     let permittedDistance = offset.length();
     offset.normalize();
     followRay.origin.copy(state.pos);
@@ -1287,7 +1287,7 @@ function updateFollowCamera(dt, snap = false) {
     camera.position.copy(state.pos);
   }
   // While aiming, the head would sit between the camera and the crosshair.
-  if (state.playerAvatar) state.playerAvatar.group.visible = state.thirdPerson && followDistance > 1.35 && ads < 0.5;
+  if (state.playerAvatar) state.playerAvatar.group.visible = state.thirdPerson && followDistance > 1.35 && ads < 0.25;
 }
 
 function setBotDestination(bot, target) {
@@ -1379,7 +1379,15 @@ function buildViewModel() {
   if (viewModel) { viewScene.remove(viewModel); disposeObject(viewModel); }
   const w = weaponById(state.weaponId);
   viewModel = new THREE.Group();
-  viewModel.add(createWeaponAssembly(state.weaponId));
+  const assembly = createWeaponAssembly(state.weaponId);
+  viewModel.add(assembly);
+  // Measure the model at the origin so ADS can line the top rail / bore axis
+  // up with the view centre in view-space.
+  viewModel.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(assembly);
+  const muzzle = assembly.userData.muzzlePoint;
+  const bore = muzzle ? muzzle.getWorldPosition(new THREE.Vector3()) : new THREE.Vector3(0, bounds.max.y - 0.04, 0);
+  const sightHeight = bounds.max.y - Math.min(0.035, Math.max(0.012, (bounds.max.y - bounds.min.y) * 0.2));
   muzzleFlash = new THREE.Mesh(
     new THREE.IcosahedronGeometry(0.13, 0),
     new THREE.MeshBasicMaterial({ color: 0xffe4a0, transparent: true, opacity: 0.95, depthWrite: false })
@@ -1391,8 +1399,139 @@ function buildViewModel() {
   muzzleLight.position.copy(muzzleFlash.position);
   viewModel.add(muzzleLight);
   viewModel.position.set(0.29, -0.25, -0.56);
-  viewModel.visible = !state.thirdPerson;
+  viewModel.visible = false;
   viewScene.add(viewModel);
+  // ADS sight picture: bring the top rail / bore axis onto the view centre so
+  // aiming looks straight down the length of the weapon, like a real FPS.
+  viewModel.userData.hipPose = { x: 0.29, y: -0.25, z: -0.56 };
+  viewModel.userData.bounds = { min: bounds.min.toArray(), max: bounds.max.toArray(), bore: bore.toArray() };
+  // The launcher has no top rail; aim straight down its bore instead.
+  const aimHeight = w.id === 'launcher' ? bore.y : sightHeight;
+  viewModel.userData.adsPose = { x: -bore.x, y: -aimHeight, z: -0.34 - bounds.max.z };
+}
+
+/* ------------------------------- minimap ---------------------------------- */
+const MINIMAP_SIZE = 168;
+const MINIMAP_RANGE = 22;
+const minimapCanvas = $('minimap-canvas');
+const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+let minimapLayer = null;
+let minimapLayerMap = '';
+let minimapView = null;
+
+function setupMinimapCanvas() {
+  if (!minimapCanvas || !minimapCtx) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  minimapCanvas.width = Math.round(MINIMAP_SIZE * dpr);
+  minimapCanvas.height = Math.round(MINIMAP_SIZE * dpr);
+  minimapCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  minimapLayer = null;
+}
+
+function buildMinimapLayer() {
+  const world = state.world;
+  if (!world || !world.bounds) return;
+  const b = world.bounds;
+  const span = Math.max(b.maxX - b.minX, b.maxZ - b.minZ) || 1;
+  const scale = (MINIMAP_SIZE - 22) / span;
+  const cx = (b.minX + b.maxX) / 2;
+  const cz = (b.minZ + b.maxZ) / 2;
+  minimapView = { scale, cx, cz };
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const layer = document.createElement('canvas');
+  layer.width = Math.round(MINIMAP_SIZE * dpr);
+  layer.height = Math.round(MINIMAP_SIZE * dpr);
+  const g = layer.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const mx = (wx) => (wx - cx) * scale + MINIMAP_SIZE / 2;
+  const my = (wz) => (wz - cz) * scale + MINIMAP_SIZE / 2;
+  const fx = mx(b.minX), fy = my(b.minZ);
+  const fw = (b.maxX - b.minX) * scale, fh = (b.maxZ - b.minZ) * scale;
+  g.fillStyle = 'rgba(13, 19, 26, .94)';
+  g.strokeStyle = 'rgba(120, 217, 232, .42)';
+  g.lineWidth = 1.25;
+  g.beginPath();
+  if (typeof g.roundRect === 'function') g.roundRect(fx, fy, fw, fh, 6);
+  else g.rect(fx, fy, fw, fh);
+  g.fill();
+  g.stroke();
+  g.save();
+  g.beginPath();
+  g.rect(fx, fy, fw, fh);
+  g.clip();
+  g.strokeStyle = 'rgba(120, 217, 232, .07)';
+  g.lineWidth = 1;
+  for (let gx = Math.ceil(b.minX / 10) * 10; gx < b.maxX; gx += 10) {
+    g.beginPath(); g.moveTo(mx(gx), fy); g.lineTo(mx(gx), fy + fh); g.stroke();
+  }
+  for (let gz = Math.ceil(b.minZ / 10) * 10; gz < b.maxZ; gz += 10) {
+    g.beginPath(); g.moveTo(fx, my(gz)); g.lineTo(fx + fw, my(gz)); g.stroke();
+  }
+  for (const box of world.colliders || []) {
+    if (box.max.x <= b.minX || box.min.x >= b.maxX || box.max.z <= b.minZ || box.min.z >= b.maxZ) continue;
+    const height = box.max.y - box.min.y;
+    if (height < 0.25) continue;
+    const bw = Math.max(1.4, (box.max.x - box.min.x) * scale);
+    const bh = Math.max(1.4, (box.max.z - box.min.z) * scale);
+    g.fillStyle = height > 2.2 ? 'rgba(142, 170, 190, .6)' : 'rgba(112, 138, 156, .42)';
+    g.fillRect(mx(box.min.x), my(box.min.z), bw, bh);
+  }
+  g.restore();
+  // compass N (world -Z is up on the canvas)
+  g.fillStyle = 'rgba(190, 214, 224, .75)';
+  g.font = '700 8px sans-serif';
+  g.textAlign = 'center';
+  g.fillText('N', MINIMAP_SIZE / 2, 11);
+  minimapLayer = layer;
+  minimapLayerMap = state.mapId;
+}
+
+function drawMinimap() {
+  if (!minimapCtx || !state.started) return;
+  if (!minimapLayer || minimapLayerMap !== state.mapId) buildMinimapLayer();
+  if (!minimapLayer || !minimapView) return;
+  const ctx = minimapCtx;
+  const { scale, cx, cz } = minimapView;
+  const mx = (wx) => (wx - cx) * scale + MINIMAP_SIZE / 2;
+  const my = (wz) => (wz - cz) * scale + MINIMAP_SIZE / 2;
+  ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+  ctx.drawImage(minimapLayer, 0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
+  for (const pickup of state.pickups) {
+    ctx.fillStyle = 'rgba(255, 209, 102, .92)';
+    ctx.beginPath();
+    ctx.arc(mx(pickup.pos.x), my(pickup.pos.z), 2.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const marks = [];
+  for (const bot of state.bots) if (!bot.dead) marks.push(bot.group.position);
+  for (const remote of state.remotes.values()) if (!remote.dead && remote.group) marks.push(remote.group.position);
+  ctx.fillStyle = '#ff5a6a';
+  ctx.shadowColor = 'rgba(255, 90, 106, .9)';
+  ctx.shadowBlur = 6;
+  for (const pos of marks) {
+    if (Math.hypot(pos.x - state.pos.x, pos.z - state.pos.z) > MINIMAP_RANGE) continue;
+    ctx.beginPath();
+    ctx.arc(mx(pos.x), my(pos.z), 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+  // player chevron, rotated so forward points ahead (-Z is up)
+  const angle = Math.atan2(-Math.sin(state.yaw), Math.cos(state.yaw));
+  ctx.save();
+  ctx.translate(mx(state.pos.x), my(state.pos.z));
+  ctx.rotate(angle);
+  ctx.fillStyle = '#d8ff44';
+  ctx.shadowColor = 'rgba(216, 255, 68, .95)';
+  ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.moveTo(0, -6.4);
+  ctx.lineTo(4.8, 4.8);
+  ctx.lineTo(0, 2.4);
+  ctx.lineTo(-4.8, 4.8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  ctx.shadowBlur = 0;
 }
 
 function selectWeapon(id) {
@@ -4050,14 +4189,20 @@ function frame(now) {
   state.recoil = Math.max(0, state.recoil - dt * 7);
   state.muzzle = Math.max(0, state.muzzle - dt * 10);
   const scoped = state.adsAmount > 0.55 && weaponById(state.weaponId).id === 'sniper' && state.started && !state.dead;
-  if (viewModel) viewModel.visible = state.adsAmount > 0.45 && !scoped;
+  const aiming = state.adsAmount > 0.55 && state.started && !state.dead && !scoped;
+  if (viewModel) viewModel.visible = state.adsAmount > 0.25 && !scoped;
   const scope = document.getElementById('scope-overlay');
   if (scope) scope.classList.toggle('hidden', !scoped);
   document.body.classList.toggle('scoped', scoped);
+  document.body.classList.toggle('ads', aiming);
   if (viewModel) {
-    viewModel.position.z = -0.56 + state.recoil * 0.13;
-    viewModel.position.y = -0.25 - state.recoil * 0.03;
-    viewModel.rotation.x = -state.recoil * 0.22;
+    const hip = viewModel.userData.hipPose || { x: 0.29, y: -0.25, z: -0.56 };
+    const sight = viewModel.userData.adsPose || hip;
+    const ease = state.adsAmount * state.adsAmount * (3 - 2 * state.adsAmount);
+    viewModel.position.x = hip.x + (sight.x - hip.x) * ease;
+    viewModel.position.y = hip.y + (sight.y - hip.y) * ease - state.recoil * 0.03 * (1 - 0.5 * ease);
+    viewModel.position.z = hip.z + (sight.z - hip.z) * ease + state.recoil * 0.13 * (1 - 0.4 * ease);
+    viewModel.rotation.x = -state.recoil * 0.22 * (1 - 0.6 * ease);
   }
   if (muzzleFlash) {
     muzzleFlash.visible = state.muzzle > 0.12;
@@ -4066,6 +4211,7 @@ function frame(now) {
   if (muzzleLight) muzzleLight.intensity = state.muzzle * 3.2;
 
   updateHUD(now);
+  drawMinimap();
   const lobbyVisible = !state.started && !lobbyScreen.classList.contains('hidden') && !lobbyShell.classList.contains('hidden');
   lobbyBackground.hidden = !lobbyVisible;
   renderer.clear();
@@ -4131,6 +4277,7 @@ operatorCarousel.addEventListener('keydown', (event) => {
 renderOperatorCarousel();
 buildWeaponPreview();
 renderWeaponCards();
+setupMinimapCanvas();
 createLobbyPreviews();
 loadGameAudio();
 loadSoldierModel();
@@ -4158,5 +4305,5 @@ setInterval(() => { if (!document.hidden) { refreshWalletBalance(); refreshWalle
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshWalletBalance(); refreshWalletRewards(); } });
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards, referee, musicState: () => ({ enabled: musicEnabled, playing: musicPlaying(), ready: !!musicBuffer, context: audioListener.context.state }) };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards, referee, musicState: () => ({ enabled: musicEnabled, playing: musicPlaying(), ready: !!musicBuffer, context: audioListener.context.state }), viewState: () => viewModel ? { visible: viewModel.visible, pos: viewModel.position.toArray().map((v) => +v.toFixed(3)), adsPose: viewModel.userData.adsPose, hipPose: viewModel.userData.hipPose, bounds: viewModel.userData.bounds, fov: +camera.fov.toFixed(1), cam: camera.position.toArray().map((v) => +v.toFixed(2)), adsAmount: +(state.adsAmount || 0).toFixed(3) } : null };
 requestAnimationFrame(frame);

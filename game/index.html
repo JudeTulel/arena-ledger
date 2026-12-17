@@ -14,7 +14,7 @@
   <meta name="gnoconnect:chainid" content="onyx-1" />
   <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=39" />
+  <link rel="stylesheet" href="./style.css?v=40" />
   <script type="importmap">
   {
     "imports": {
@@ -93,7 +93,12 @@
       <strong id="hud-time">01:00</strong>
     </section>
 
+    <section id="minimap-card" class="hud-card minimap-card" aria-label="Minimap">
+      <canvas id="minimap-canvas" width="168" height="168"></canvas>
+    </section>
+
     <div id="crosshair" aria-hidden="true"><i class="ch top"></i><i class="ch bottom"></i><i class="ch left"></i><i class="ch right"></i><i class="ch dot"></i></div>
+    <div id="ads-reticle" aria-hidden="true"></div>
     <div id="hitmarker" aria-hidden="true">✕</div>
     <div id="reward-toast" aria-live="polite"><span class="reward-plus">+1.2</span><span class="reward-label">DEMO TOKENS</span></div>
     <div id="damage-vignette" aria-hidden="true"></div>
@@ -413,6 +418,6 @@
   </div>
 
   <script src="./wallet.js?v=10"></script>
-  <script type="module" src="./game.js?v=93"></script>
+  <script type="module" src="./game.js?v=94"></script>
 </body>
 </html>
