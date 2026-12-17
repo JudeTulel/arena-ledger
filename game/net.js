@@ -94,27 +94,47 @@
     return icePromise;
   }
   loadIceServers();
-  var useRelay = true;
-  function probeRelay() {
-    if (typeof fetch !== 'function') { useRelay = false; return; }
-    var url = 'https://' + RELAY.host + RELAY.path + '/' + RELAY.key + '/id';
-    fetch(url, { mode: 'cors', cache: 'no-store' })
-      .then(function (r) { if (!r.ok) useRelay = false; })
-      .catch(function () { useRelay = false; });
+
+  // Everyone signals through the self-hosted relay. Mixing the relay with the
+  // public PeerJS cloud splits rooms across two signalling planes (a host on
+  // one is invisible to a guest on the other), so there is no cloud fallback.
+  var signalRetryTimer = null;
+  var signalRetryCount = 0;
+
+  function signalReconnect(p) {
+    if (p !== peer || roomRejected || !roomId || p.destroyed) return;
+    if (signalRetryTimer) return;
+    signalRetryCount = Math.min(signalRetryCount + 1, 30);
+    var delay = Math.min(5000, 400 * signalRetryCount);
+    signalRetryTimer = setTimeout(function () {
+      signalRetryTimer = null;
+      if (p !== peer || p.destroyed) return;
+      if (p.open && !p.disconnected) { signalRetryCount = 0; return; }
+      if (p.disconnected) {
+        try { p.reconnect(); } catch (e) { /* retried below */ }
+      }
+      // If the socket does not reopen shortly, try again with backoff.
+      signalRetryTimer = setTimeout(function () {
+        signalRetryTimer = null;
+        if (p !== peer || p.destroyed) return;
+        if (p.open && !p.disconnected) { signalRetryCount = 0; return; }
+        signalReconnect(p);
+      }, 1500);
+    }, delay);
   }
-  probeRelay();
+
   function createPeer(id) {
     var Peer = getPeerCtor();
     if (!Peer) return null;
-    if (!useRelay) return id ? new Peer(id) : new Peer();
     var opts = { host: RELAY.host, port: RELAY.port, path: RELAY.path, secure: RELAY.secure, key: RELAY.key,
       config: { iceServers: iceServers, iceCandidatePoolSize: 1 } };
     var p = id ? new Peer(id, opts) : new Peer(opts);
-    p.on('error', function (err) {
-      var t = err && err.type;
-      // Server unreachable: remember it and let the reconnect loop use the cloud.
-      if (t === 'socket-error' || t === 'server-error' || t === 'socket-closed' || t === 'network') useRelay = false;
-    });
+    p.on('open', function () { signalRetryCount = 0; });
+    // PeerJS does not reconnect on its own after the signalling socket drops
+    // (sleeping/backgrounded tab, network blip, server timeout). Without this
+    // the host keeps showing the waiting room while guests get "host not
+    // found". Reclaim the deterministic host id automatically.
+    p.on('disconnected', function () { signalReconnect(p); });
     return p;
   }
 
@@ -297,13 +317,13 @@
 
   function maybeReconnect() {
     if (joining || roomRejected || !roomId || reconnectTimer) return;
-    if (reconnectAttempts >= 5) return;
+    if (reconnectAttempts >= 12) return;
     reconnectAttempts++;
     var mode = connectionMode;
     reconnectTimer = setTimeout(function () {
       reconnectTimer = null;
       join(roomId, localPlayer, { mode: mode }).catch(function () { /* join never rejects */ });
-    }, 1000 * reconnectAttempts);
+    }, Math.min(4000, 800 * reconnectAttempts));
   }
 
   // ------------------------------------------------------------ join/leave
@@ -428,6 +448,8 @@
 
   function leave() {
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (signalRetryTimer) { clearTimeout(signalRetryTimer); signalRetryTimer = null; }
+    signalRetryCount = 0;
     if (sendTimer) { clearTimeout(sendTimer); sendTimer = null; }
     if (deliverTimer) { clearTimeout(deliverTimer); deliverTimer = null; }
     pendingState = null;
@@ -478,7 +500,8 @@
       lastError: lastError,
       id: localId,
       peers: n,
-      peerCount: n
+      peerCount: n,
+      signalling: (peer && peer.disconnected) ? 'disconnected' : 'connected'
     };
   }
 

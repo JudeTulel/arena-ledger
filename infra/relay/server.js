@@ -26,7 +26,7 @@ function peerOptions() {
     key,
     allow_discovery: false,
     proxied: true,
-    alive_timeout: 60000,
+    alive_timeout: 300000,
     concurrent_limit: 5000,
   };
 }

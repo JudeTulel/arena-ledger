@@ -3189,11 +3189,11 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
     if (reason === 'id-taken' || reason === 'unavailable-id') {
       cancelQueue('ROOM CODE IN USE', 'That code is still held by another session. Create a fresh room or wait a minute and retry.');
     } else if (reason === 'peer-unavailable' || reason === 'invalid-id') {
-      cancelQueue('HOST NOT FOUND', 'No host answered that code. Ask the host to keep the room open, then join again.');
+      cancelQueue('HOST NOT FOUND', 'No host answered that code — the host tab may be closed or offline. Ask the host to keep the room open, then join again.');
     } else if (reason === 'network' || reason === 'server-error' || reason === 'socket-error' || reason === 'socket-closed') {
       cancelQueue('SIGNALLING UNAVAILABLE', 'PeerJS could not be reached. Check the connection and try again shortly.');
     } else {
-      cancelQueue('ROOM CONNECTION FAILED', 'Check the code, internet connection, and PeerJS availability, then try again.');
+      cancelQueue('ROOM CONNECTION FAILED', `No answer from the room host${reason ? ` (${reason})` : ' (timed out)'}. Ask the host to keep the room tab open, then try again.`);
     }
     return false;
   }
