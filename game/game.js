@@ -268,17 +268,26 @@ function paintMusicToggle() {
   button.textContent = musicEnabled ? 'MUSIC ON' : 'MUSIC OFF';
 }
 
-function startMatchMusic() {
-  if (!musicEnabled || !musicBuffer) return;
-  unlockGameAudio();
-  if (!musicPlayer) {
-    musicPlayer = new THREE.Audio(audioListener);
-    musicPlayer.setBuffer(musicBuffer);
-    musicPlayer.setLoop(true);
-    musicPlayer.setVolume(MUSIC_VOLUME);
-  }
-  if (musicPlaying()) return;
-  try { musicPlayer.play(); } catch (err) { console.warn('Arena Ledger: music could not start.', err); }
+function inMainMenu() {
+  return !state.started && !state.roundEnded;
+}
+
+function startMenuMusic() {
+  if (!musicEnabled || !musicBuffer || !inMainMenu()) return;
+  const context = audioListener.context;
+  const begin = () => {
+    if (!musicEnabled || !musicBuffer || !inMainMenu()) return;
+    if (!musicPlayer) {
+      musicPlayer = new THREE.Audio(audioListener);
+      musicPlayer.setBuffer(musicBuffer);
+      musicPlayer.setLoop(true);
+      musicPlayer.setVolume(MUSIC_VOLUME);
+    }
+    if (musicPlaying()) return;
+    try { musicPlayer.play(); } catch (err) { console.warn('Arena Ledger: menu music could not start.', err); }
+  };
+  if (context.state === 'suspended') context.resume().then(begin).catch(() => {});
+  else begin();
 }
 
 function stopMatchMusic() {
@@ -292,7 +301,7 @@ function setMusicEnabled(enabled) {
   try { localStorage.setItem(MUSIC_PREF_KEY, musicEnabled ? 'on' : 'off'); } catch (err) { /* ignore */ }
   paintMusicToggle();
   if (!musicEnabled) stopMatchMusic();
-  else if (state.started && !state.roundEnded) startMatchMusic();
+  else if (inMainMenu()) startMenuMusic();
 }
 
 async function loadGameAudio() {
@@ -2358,6 +2367,7 @@ function returnToLobby() {
   $('room-session-panel').classList.add('hidden');
   createLobbyPreviews();
   updateQueueUI(1);
+  startMenuMusic();
 }
 
 /* ----------------------------- player movement ---------------------------- */
@@ -3568,7 +3578,7 @@ function beginMatch(online) {
   if (!locked) $('resume-btn').focus({ preventScroll: true });
   if (!online) requestLock();
   updateHUD();
-  startMatchMusic();
+  stopMatchMusic();
 }
 
 function startPractice() {
@@ -4134,6 +4144,9 @@ if (inviteCode) {
 paintNetworkSwitch();
 paintMusicToggle();
 $('music-toggle').addEventListener('click', () => setMusicEnabled(!musicEnabled));
+for (const eventName of ['pointerdown', 'keydown']) {
+  document.addEventListener(eventName, () => { if (inMainMenu()) startMenuMusic(); }, { passive: true });
+}
 document.addEventListener('keydown', (event) => {
   if (event.code !== 'KeyM' || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
   const target = event.target;
