@@ -6,7 +6,8 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=15';
+import { createRewards } from './rewards.js?v=17';
+import { createReferee } from './referee.js?v=1';
 import { MAPS, getMap } from './maps.js?v=3';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -36,6 +37,7 @@ const AVATAR_HEIGHT = 1.9;
 // Source GLB bounds understate the skinned run-pose height relative to Scout.
 const IMPORTED_OPERATOR_HEIGHT = AVATAR_HEIGHT * 1.14;
 const myId = 'PL-' + Math.random().toString(36).slice(2, 8).toUpperCase();
+const referee = createReferee();
 const keys = new Set();
 const raycaster = new THREE.Raycaster();
 const followRay = new THREE.Ray();
@@ -1150,6 +1152,7 @@ function resetPlayer() {
   state.autoRespawn = false;
   state.respawnAt = 0;
   state.lastHitBy = null;
+  referee.sendRespawn();
   state.hitDirectionTimer = 0;
   state.velY = 0;
   state.grounded = true;
@@ -1597,6 +1600,7 @@ function applyHit(ent, damage, weapon, point) {
     if (net && typeof net.sendHit === 'function') {
       try { net.sendHit(ent.id, Math.round(damage), weapon.id); } catch (err) { /* network is optional */ }
     }
+    referee.sendHit(ent.id, Math.round(damage), weapon.id);
     return; // the remote owner decides death and broadcasts it to the room
   }
   playSound('ouch', ent, 0.8);
@@ -2177,6 +2181,7 @@ function killPlayer() {
   state.deaths++;
   boardEntry(myId, state.callsign, state.charId).deaths = state.deaths;
   if (state.lastHitBy && state.lastHitBy !== myId) boardEntry(state.lastHitBy).kills++;
+  if (!state.lastHitBy || state.lastHitBy === myId) referee.sendDeath();
   const balanceAtDeath = state.tokens;
   state.tokens = applyTokenDelta(state.tokens, -TOKEN_LOSS_PER_DEATH);
   saveDemoTokens();
@@ -2231,6 +2236,9 @@ function endMatch(now = performance.now()) {
 
   if (rewardRound) {
     // Paid rounds settle straight after the round, not through the lobby dialog.
+    // Freeze the referee table first; its snapshot replaces local counters as
+    // soon as it lands (the settlement view re-reads reports while it polls).
+    referee.finish().then((info) => { applyRefereeTable(info); }).catch(() => {});
     rewards.record(rewardRound.id, rewardRound.account, state.kills, rewardRound.deaths);
     rewards.rememberCallsign(rewardRound.account, state.callsign);
     broadcastState(now, true);
@@ -2256,6 +2264,7 @@ function endMatch(now = performance.now()) {
 
 function returnToLobby() {
   rewardRound = null;
+  referee.stop();
   vfx.clear();
   if (window.ArenaNet && typeof window.ArenaNet.leave === 'function') window.ArenaNet.leave();
   cancelGrenadeCook();
@@ -2745,6 +2754,7 @@ function handleIncomingHit(hit) {
           : null);
     state.lastHitBy = sourceId;
     state.hp = Math.max(0, state.hp - damage);
+    if (sourceId) referee.sendHurt(sourceId, damage, info.weapon || '');
     state.hitSeq++;
     playSound('ouch', state.playerAvatar, 0.82);
     if (state.hp > 0) playHitReaction(state.playerAvatar, state.playerSpeed);
@@ -3068,6 +3078,7 @@ function clearNetworkListeners() {
 
 function cancelQueue(message = 'ROOM LEFT', detail = 'Host a room or enter a five-character code to join one.') {
   rewardRound = null;
+  referee.stop();
   state.queueGeneration++;
   state.queueing = false;
   state.onlineMatch = false;
@@ -3144,6 +3155,7 @@ async function connectToRoom(code, mode, minimum = DEFAULT_MIN_PLAYERS, rewardID
       boardFromRemotes();
       if (rewardRound) {
         for (const player of state.remoteStates) {
+          if (referee.table()) continue; // the referee table overrides peer-reported counters
           if (player?.rewardID === rewardRound.id && rewardRound.roster.includes(player.rewardAddress)) {
             rewards.record(rewardRound.id, player.rewardAddress, player.rewardKills, player.rewardDeaths);
           }
@@ -3458,6 +3470,16 @@ function beginMatch(online) {
   state.combo = 0;
   state.started = true;
   state.roundEnded = false;
+  if (online && rewardRound?.id) {
+    const netStatus = window.ArenaNet && typeof window.ArenaNet.status === 'function' ? window.ArenaNet.status() : {};
+    referee.join(rewardRound.id, {
+      playerId: myId,
+      wallet: rewardRound.account || window.ArenaWallet?.getAddress?.() || '',
+      name: state.callsign,
+      network: window.ArenaWallet?.getNetworkKey?.() || '',
+      host: !!netStatus.isHost
+    }).catch(() => { /* referee is optional; peer reports remain the fallback */ });
+  }
   resetBoard();
   for (const bot of state.bots) boardEntry(bot.id, bot.name, bot.charId);
   state.roundEndsAt = performance.now() + (state.roundSeconds || DEFAULT_ROUND_SECONDS) * 1000;
@@ -3518,6 +3540,24 @@ const rewards = createRewards({
     state.roundEndsAt = performance.now() + remaining;
   }
 });
+
+/** Copies the referee's authoritative table into local reports (per wallet seat). */
+function applyRefereeTable(info) {
+  if (!info || !rewardRound?.id || !info.table) return;
+  if (info.matchId && String(info.matchId).toLowerCase() !== String(rewardRound.id).toLowerCase()) return;
+  const seats = Array.isArray(info.players) ? info.players : [];
+  const rows = String(info.table).split(',');
+  if (!seats.length || rows.length !== seats.length) return;
+  seats.forEach((seat, index) => {
+    if (!seat || !seat.wallet) return;
+    const [kills, deaths] = rows[index].split(':').map(Number);
+    if (!Number.isInteger(kills) || !Number.isInteger(deaths)) return;
+    rewards.record(rewardRound.id, seat.wallet, kills, deaths);
+  });
+}
+
+referee.onState(applyRefereeTable);
+
 $('multiplayer-reward-btn').addEventListener('click', () => {
   $('multiplayer-entry').close();
   rewards.open();
@@ -3949,5 +3989,5 @@ setInterval(() => { if (!document.hidden) refreshWalletBalance(); }, 20000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshWalletBalance(); });
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards, referee };
 requestAnimationFrame(frame);

@@ -68,7 +68,9 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
 
   async function transaction(name, args = [], payment = '') {
     if (!rewardRealm()) throw new Error('No rewards realm is configured for this network.');
-    await address();
+    // callRealm() verifies the connected account and chain once; the old
+    // address() pre-check here added two redundant Adena round-trips.
+    if (!window.ArenaWallet.getAddress()) throw new Error('Connect the wallet you want to use on ' + rewardsConfig().name + '.');
     const result = await window.ArenaWallet.callRealm(name, args, payment, rewardRealm());
     if (!result.ok) throw new Error(result.error);
     status(result.message);
@@ -76,7 +78,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   }
 
   /** Waits for a chain write to become visible, since Adena may only broadcast. */
-  async function awaitChain(check, tries = 8, delay = 1200) {
+  async function awaitChain(check, tries = 14, delay = 450) {
     for (let attempt = 0; attempt < tries; attempt++) {
       try {
         const value = await check();
@@ -191,7 +193,8 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       const own = vote === 'disputed' ? ' You disputed the result.'
         : vote ? ' Your vote is recorded.' : ' Approve in Adena if the table agrees with your match record.';
       const bonus = match.boost > 0 ? ` · ${formatGnot(match.boost)} GNOT boost` : '';
-      status(`${count} of ${needed} approvals${bonus}.${own}`);
+      const verified = window.ArenaGame?.referee?.table?.() ? 'Referee table committed · ' : '';
+      status(`${verified}${count} of ${needed} approvals${bonus}.${own}`);
     } else {
       status(`Waiting for the result table. ${needed} wallet approvals are required.`);
     }
@@ -266,7 +269,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
         if (pendingOpen !== id || error.message !== 'Match not found.') status(error.message);
       }
       finally { busy = false; }
-    }, 4000);
+    }, 2500);
   }
 
   dialog.addEventListener('close', () => {
@@ -313,7 +316,20 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     if (observed && observed !== approved) {
       throw new Error('This proposal differs from the table observed in your room. Do not approve it.');
     }
-    if ((await transaction('Vote', [id, approved])).confirmed) await refresh();
+    const result = await transaction('Vote', [id, approved]);
+    if (!result.ok) return;
+    // Adena may only broadcast; show the signature now and confirm quickly.
+    const account = window.ArenaWallet.getAddress();
+    if (account) ballot = { id, account, value: approved };
+    status('Vote submitted. Recording on chain…');
+    render();
+    if (account) {
+      await awaitChain(async () => {
+        const recorded = await read(`ballot/${id}/${account}`);
+        return recorded === approved || recorded === 'disputed' ? recorded : null;
+      }, 12, 350);
+    }
+    await refresh();
   });
   bind('rewards-dispute', async () => { if ((await transaction('Dispute', [code()])).confirmed) await refresh(); });
   bind('rewards-expire', async () => { if ((await transaction('Expire', [code()])).confirmed) await refresh(); });
@@ -326,7 +342,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
   /* ----------------------------- settlement view --------------------------- */
 
   const callsigns = new Map();
-  const settlement = { timer: null, ticker: null, deadline: 0, id: '', onDone: null, busy: false, closing: false };
+  const settlement = { timer: null, ticker: null, deadline: 0, id: '', onDone: null, busy: false, closing: false, pending: null };
 
   function settlementEl(id) { return document.getElementById(id); }
 
@@ -383,6 +399,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     settlement.timer = null;
     settlement.ticker = null;
     settlement.closing = false;
+    settlement.pending = null;
     settlementEl('settlement-overlay').classList.add('hidden');
     settlement.id = '';
     const done = settlement.onDone;
@@ -429,9 +446,10 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     settlementEl('settlement-meta').textContent =
       `Match ${list.id} · ${formatGnot(pool)} GNOT pool · ${formatGnot(list.entry)} GNOT entry`;
     const waitLabel = waiting.length ? ` · waiting on ${waiting.slice(0, 3).join(', ')}${waiting.length > 3 ? '…' : ''}` : '';
+    const refereeVerified = window.ArenaGame?.referee?.table?.() ? 'Referee table committed · ' : '';
     settlementEl('settlement-status').textContent = list.closed
       ? (list.result ? `Result settled on ${rewardsConfig().name}. Winners can claim.` : 'Match expired. Entrants can claim refunds.')
-      : `${signed} of ${needed} signatures${disputed ? ` · ${disputed} disputed` : ''}${waitLabel}`;
+      : `${refereeVerified}${signed} of ${needed} signatures${disputed ? ` · ${disputed} disputed` : ''}${waitLabel}`;
     const mine = ballots.get(String(account || '').toLowerCase()) || '';
     const approve = settlementEl('settlement-approve');
     approve.disabled = list.closed || !!mine || !scoreTable();
@@ -444,6 +462,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
 
   async function readBallots(id) {
     const ballots = new Map();
+    let complete = false;
     try {
       const raw = await read('signers/' + id);
       if (raw) {
@@ -451,12 +470,20 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
           const cut = entry.lastIndexOf('=');
           if (cut > 0) ballots.set(entry.slice(0, cut).toLowerCase(), entry.slice(cut + 1));
         }
-        return ballots;
+        complete = true;
       }
     } catch (error) { /* realm without the signers view */ }
-    for (const wallet of (match?.roster || [])) {
-      try { ballots.set(String(wallet).toLowerCase(), await read(`ballot/${id}/${wallet}`)); }
-      catch (error) { /* skip this wallet */ }
+    if (!complete) {
+      for (const wallet of (match?.roster || [])) {
+        try { ballots.set(String(wallet).toLowerCase(), await read(`ballot/${id}/${wallet}`)); }
+        catch (error) { /* skip this wallet */ }
+      }
+    }
+    // The newly signed ballot shows up immediately; the chain catches up next.
+    const pending = settlement.pending;
+    if (pending && pending.id === id) {
+      const key = String(pending.account || '').toLowerCase();
+      if (key && !ballots.get(key)) ballots.set(key, pending.table);
     }
     return ballots;
   }
@@ -468,6 +495,12 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       const list = await load(settlement.id);
       const account = window.ArenaWallet.getAddress();
       if (account) rememberCallsign(account, window.ArenaGame?.state?.callsign);
+      if (settlement.pending) {
+        try {
+          const recorded = await read(`ballot/${settlement.id}/${settlement.pending.account}`);
+          if (recorded === settlement.pending.table || recorded === 'disputed') settlement.pending = null;
+        } catch (error) { /* keep showing the pending signature */ }
+      }
       const rows = drawSettlement(list, await readBallots(settlement.id), account);
       const allVoted = rows.length > 0 && rows.every((row) => !!row.signature);
       if (!settlement.closing && (allVoted || list.closed)) {
@@ -510,21 +543,34 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     startSettlementClock(options.seconds || 90);
     await refreshSettlement();
     clearInterval(settlement.timer);
-    settlement.timer = setInterval(() => refreshSettlement(), 2000);
+    settlement.timer = setInterval(() => refreshSettlement(), 1500);
     return true;
   }
 
   (function bindSettlement() {
     const run = (button, action) => {
-      settlementEl(button).addEventListener('click', async () => {
+      const element = settlementEl(button);
+      element.addEventListener('click', async () => {
+        if (element.disabled) return;
+        element.disabled = true;
         try { await action(); await refreshSettlement(); }
         catch (error) { settlementEl('settlement-status').textContent = error.message || String(error); }
+        finally { element.disabled = false; refreshSettlement(); }
       });
     };
     run('settlement-approve', async () => {
       const approved = scoreTable() || localTable();
       if (!approved) throw new Error('No complete result table to approve yet.');
-      await transaction('Vote', [settlement.id, approved]);
+      const result = await transaction('Vote', [settlement.id, approved]);
+      if (!result.ok) return;
+      const account = window.ArenaWallet.getAddress();
+      if (account) settlement.pending = { id: settlement.id, account, table: approved };
+      settlementEl('settlement-status').textContent = 'Vote submitted. Recording on chain…';
+      await refreshSettlement();
+      for (let attempt = 0; attempt < 10 && settlement.pending; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        await refreshSettlement();
+      }
     });
     run('settlement-dispute', async () => { await transaction('Dispute', [settlement.id]); });
     run('settlement-claim', async () => {
