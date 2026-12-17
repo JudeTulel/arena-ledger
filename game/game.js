@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=14';
+import { createRewards } from './rewards.js?v=13';
 import { MAPS, getMap } from './maps.js?v=3';
 import { findWalkablePath } from './navigation.js';
 import {
@@ -3254,7 +3254,7 @@ async function createPaidRoomDraft() {
   }
   const minimum = Number($('room-min-players').value);
   if (!Number.isInteger(minimum) || minimum < MIN_ROOM_PLAYERS || minimum > 10) {
-    paidRoomStatus(`Choose a whole number of players from ${MIN_ROOM_PLAYERS} to 10.`, 'error');
+    paidRoomStatus('Choose a whole number of players from 3 to 10.', 'error');
     return;
   }
   paidRoom.code = paidRoomCode();

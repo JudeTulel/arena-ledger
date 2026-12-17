@@ -14,7 +14,7 @@ const (
 	legacyEntry  int64 = 2000
 	publicEntry  int64 = 2000000
 	maxEntry     int64 = 1000000000000
-	minPlayers         = 2
+	minPlayers         = 3
 	maxPlayers         = 10
 	lobbySeconds int64 = 1800
 	defaultRound int64 = 120
@@ -190,7 +190,7 @@ func enter(m *match, a address) {
  * @param cur The current realm context.
  * @param id The unique 12-character match code.
  * @param mapID The arena map identifier.
- * @param minimum The number of players needed to start, from 2 to 10.
+ * @param minimum The number of players needed to start, from 3 to 10.
  * @param public Whether to publish a Quick Play lobby at 2 GNOT. Private lobbies use the legacy price.
  */
 func Open(cur realm, id string, mapID string, minimum int, public bool) {
@@ -207,7 +207,7 @@ func Open(cur realm, id string, mapID string, minimum int, public bool) {
  * @param cur The current realm context.
  * @param id The unique 12-character match code.
  * @param mapID The arena map identifier.
- * @param minimum The number of players needed to start, from 2 to 10.
+ * @param minimum The number of players needed to start, from 3 to 10.
  * @param entry The price per seat in ugnot, including the host's seat.
  * @param round The round length in seconds, from 30 to 600.
  */
@@ -412,7 +412,7 @@ func votingMatch(id string) *match {
 
 /**
  * Tallies an approval and settles the match when a table reaches a strict majority.
- * Settlement credits the ranked prizes (see approve) and adds Quick Play's share to the community pool.
+ * Settlement credits the ranked prizes and adds Quick Play's share to the community pool.
  *
  * @param m The match accepting the ballot.
  * @param a The seated wallet casting the vote.
@@ -438,7 +438,7 @@ func approve(m *match, a address, table string) int64 {
 	m.result = table
 	community += int64(len(m.roster)) * m.communityShare()
 	pool := m.prizePool() + m.boost
-	// Rank the seats by kills; earlier roster seats win ties.
+	// Split 60/30/10 among the top three. Earlier roster seats win ties.
 	order := make([]int, len(scores))
 	for i := range order {
 		order[i] = i
@@ -448,27 +448,10 @@ func approve(m *match, a address, table string) int64 {
 			order[j], order[j-1] = order[j-1], order[j]
 		}
 	}
-	switch len(m.roster) {
-	case 2:
-		// Head-to-head: the winner takes the whole pool, the loser gets nothing.
-		credit(m.roster[order[0]], pool)
-	case 3:
-		// The last seat is not paid. Second place gets its entry back and the
-		// winner takes the rest of the pool.
-		back := m.entryCost()
-		if pool <= back {
-			credit(m.roster[order[0]], pool)
-		} else {
-			credit(m.roster[order[1]], back)
-			credit(m.roster[order[0]], pool-back)
-		}
-	default:
-		// Four or more: the top three split 60/30/10.
-		second, third := pool*30/100, pool*10/100
-		credit(m.roster[order[0]], pool-second-third)
-		credit(m.roster[order[1]], second)
-		credit(m.roster[order[2]], third)
-	}
+	second, third := pool*30/100, pool*10/100
+	credit(m.roster[order[0]], pool-second-third)
+	credit(m.roster[order[1]], second)
+	credit(m.roster[order[2]], third)
 	return m.deployerFee()
 }
 

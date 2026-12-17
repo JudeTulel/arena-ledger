@@ -1,8 +1,7 @@
 export const DEFAULT_MIN_PLAYERS = 3;
 // Quick Play fills a room of five, then the match starts.
 export const PUBLIC_QUEUE_SIZE = 5;
-// The smallest paid room is 1v1 head-to-head.
-export const MIN_ROOM_PLAYERS = 2;
+export const MIN_ROOM_PLAYERS = 3;
 export const MAX_ROOM_PLAYERS = 100;
 export const ROOM_CODE_LENGTH = 5;
 export const QUEUE_PROTOCOL = 3;
