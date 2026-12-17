@@ -2,7 +2,7 @@
 // lighting, fog, colliders and spawn points.
 import * as THREE from 'three';
 import { WorldBuilder, makeRandom, terrainNoise } from './world.js?v=2';
-import { addProp } from './props.js?v=3';
+import { addProp } from './props.js?v=5';
 
 function wallAlongX(b, z, from, to, gapA, gapB, h, color, thickness = 0.7) {
   const segments = gapA === null ? [[from, to]] : [[from, gapA], [gapB, to]];
@@ -200,30 +200,30 @@ function buildJungle(scene, ctx = {}) {
       rand() > 0.5 ? 0x53452c : 0x24402a, { segments: 9, collide: false, shootable: false });
   }
 
-  // Dense trees: solid trunks, layered canopy that bullets can cut through.
+  // Dense conifer forest from the Boletus forest kit: real low-poly pines,
+  // cedars and larches. Trunk-only colliders let players slip under the boughs
+  // while the canopy still catches bullets.
+  const treeKinds = [
+    ['pine_tree', 0.24, 0.36, [0x2e5c3c, 0x356b44, 0x28503a, 0x3b7247]],
+    ['cedar_tree_03', 0.32, 0.46, [0x35643f, 0x3f7047, 0x2e5838, 0x477a4c]],
+    ['larch_tree', 0.27, 0.4, [0x74994a, 0x82a854, 0x688c41, 0x8bb05c]],
+  ];
+  const treeSpots = [];
   let planted = 0;
-  for (let tries = 0; tries < 420 && planted < 72; tries++) {
+  for (let tries = 0; tries < 620 && planted < 64; tries++) {
     const x = (rand() * 2 - 1) * 36;
     const z = (rand() * 2 - 1) * 36;
-    if (!clearOfSpawns(x, z, 4.2)) continue;
-    if (Math.abs(x) < 6 && Math.abs(z) < 6) continue; // keep the ruin courtyard open
-    const base = hills(x, z);
-    const h = 5 + rand() * 4;
-    const r = 0.28 + rand() * 0.22;
-    const trunkColor = rand() > 0.5 ? 0x5b442d : 0x6b5237;
-    b.cylinder(x, base + h / 2, z, r * 0.75, r, h, trunkColor, { collide: true, segments: 7 });
-    const leaf = [0x2f7a3c, 0x3c9148, 0x4aa457, 0x286b39][Math.floor(rand() * 4)];
-    for (let k = 0; k < 3; k++) {
-      const y = base + h * (0.62 + k * 0.19);
-      const radius = (2.5 - k * 0.45) * (0.85 + rand() * 0.3);
-      b.cone(x, y + 1.2, z, radius, 2.6 + rand(), leaf,
-        { collide: false, segments: 7, flatShading: true });
-    }
-    // Hanging vines on some trees.
-    if (rand() > 0.6) {
-      b.cylinder(x + r * 1.8, base + h * 0.62, z, 0.05, 0.05, h * 0.55, 0x4d8b46,
-        { collide: false, segments: 4, shootable: false });
-    }
+    if (!clearOfSpawns(x, z, 8.5)) continue;                 // room for the third-person camera boom
+    if (Math.abs(x) < 16.5 && Math.abs(z) < 16.5) continue; // keep the ruin courtyard open
+    if (z > 18 && Math.abs(x) < 9) continue;                 // open the southern spawn lane
+    if (treeSpots.some(([px, pz]) => Math.hypot(px - x, pz - z) < 4.4)) continue;
+    const [kind, s0, s1, cols] = treeKinds[Math.floor(rand() * treeKinds.length)];
+    addProp(b, kind, x, z, {
+      scale: s0 + rand() * (s1 - s0), rotY: rand() * Math.PI * 2,
+      recolor: cols[Math.floor(rand() * cols.length)], recolorKinds: ['atlas'],
+      collider: 'trunk', fallback: [2.2, 6, 2.2],
+    });
+    treeSpots.push([x, z]);
     planted++;
   }
 
@@ -272,17 +272,35 @@ function buildJungle(scene, ctx = {}) {
   b.barrel(-18.4, hills(-18.4, 12.4), 12.4, 0x5a6b52);
   b.barrel(-19.2, hills(-19.2, 11.2), 11.2, 0x4a5a44);
 
-  // Fern clumps for readable foliage silhouettes.
-  for (let i = 0; i < 48; i++) {
+  // Forest floor: ferns, plantains, dandelions and porcini from the same kit.
+  const scatter = (name, count, s0, s1) => {
+    let placed = 0;
+    for (let tries = 0; tries < count * 8 && placed < count; tries++) {
+      const x = (rand() * 2 - 1) * 35;
+      const z = (rand() * 2 - 1) * 35;
+      if (!clearOfSpawns(x, z, 2.2)) continue;
+      if (Math.abs(x) < 5 && Math.abs(z) < 5) continue;
+      addProp(b, name, x, z, {
+        scale: s0 + rand() * (s1 - s0), rotY: rand() * Math.PI * 2,
+        collide: false, shootable: false, fallback: [0.6, 0.6, 0.6],
+      });
+      placed++;
+    }
+  };
+  scatter('fern', 110, 1.8, 3.2);
+  scatter('plantain', 56, 1.8, 3.0);
+  scatter('dandelion_02', 46, 2.0, 3.2);
+  scatter('boletus_edulis', 34, 1.6, 2.6);
+
+  // Mossy stumps: solid little obstacles kept out of the courtyard and spawns.
+  for (let placed = 0, tries = 0; placed < 10 && tries < 180; tries++) {
     const x = (rand() * 2 - 1) * 35;
     const z = (rand() * 2 - 1) * 35;
-    if (!clearOfSpawns(x, z, 2.5)) continue;
-    const base = hills(x, z);
-    for (let k = 0; k < 3; k++) {
-      b.cone(x + (rand() - 0.5) * 1.2, base + 0.55, z + (rand() - 0.5) * 1.2,
-        0.42 + rand() * 0.25, 1.1 + rand() * 0.7, 0x3f9a4b,
-        { collide: false, segments: 5, shootable: false });
-    }
+    if (!clearOfSpawns(x, z, 5)) continue;
+    if (Math.abs(x) < 16.5 && Math.abs(z) < 16.5) continue;
+    if (treeSpots.some(([px, pz]) => Math.hypot(px - x, pz - z) < 2.6)) continue;
+    addProp(b, 'stump', x, z, { scale: 0.6 + rand() * 0.35, rotY: rand() * Math.PI * 2, fallback: [1.2, 1.2, 1.2] });
+    placed++;
   }
 
   b.pointLight(0, 6, 0, 0xc8ff9a, 1.25, 28);

@@ -1,11 +1,13 @@
-// Desert prop kit: GLB conversions of the Cucumber desert environment pack
-// (FBX -> GLB via Blender 4.2). The source models carry untextured grey
-// materials, so each prop is re-tinted here with a sun-bleached desert palette.
+// Environment prop kits built from FBX packs converted to GLB with Blender 4.2.
+// The source models carry untextured grey materials, so every prop is re-tinted
+// here: a sun-bleached desert palette for the Cucumber pack and a pine-forest
+// palette for the Boletus pack (trees, ferns, plantains, mushrooms, stumps).
 // Templates are loaded once at boot and cloned into each map.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-const BASE = './models/desert/';
+const DESERT_BASE = './models/desert/';
+const FOREST_BASE = './models/forest/';
 
 export const PROP_NAMES = [
   'bld_tower_main_01a', 'bld_tower_main_01b', 'bld_tower_main_02a',
@@ -23,11 +25,28 @@ export const PROP_NAMES = [
   'env_cloud_ring_01a', 'env_cloud_01a', 'env_cloud_01b', 'animal_bird_01a',
 ];
 
+/** Boletus edulis forest kit: LOD0 conifers + understory plants. */
+export const FOREST_NAMES = [
+  'pine_tree', 'cedar_tree_03', 'larch_tree', 'stump',
+  'fern', 'plantain', 'dandelion_02', 'boletus_edulis',
+];
+
 const templates = new Map();
 const sizes = new Map();
 let loadPromise = null;
 
 function styleFor(name) {
+  // --- green forest kit (Boletus) -------------------------------------------
+  if (name === 'pine_tree') return { main: 0x2e5c3c, atlas: 0x2e5c3c, bark: 0x5a4030, trim: 0x4a3324 };
+  if (name === 'cedar_tree_03') return { main: 0x3c6e46, atlas: 0x3c6e46, bark: 0x604632, trim: 0x4a3527 };
+  if (name === 'larch_tree') return { main: 0x5d8842, atlas: 0x5d8842, bark: 0x6e5338, trim: 0x553f2c };
+  if (name === 'stump') return { main: 0x6f563d, atlas: 0xc29a66, bark: 0x5d4531, trim: 0x4a3728 };
+  if (name === 'fern') return { main: 0x3f7a40, atlas: 0x3f7a40, trim: 0x2f5c31 };
+  if (name === 'plantain') return { main: 0x5a9448, atlas: 0x5a9448, trim: 0x477638 };
+  if (name === 'dandelion_02') return { main: 0x6ba048, atlas: 0x6ba048, trim: 0x557f39 };
+  if (name === 'boletus_edulis') return { main: 0xe4d3ae, atlas: 0xe4d3ae, trim: 0xb9a07c };
+
+  // --- desert kit (Cucumber) ------------------------------------------------
   if (name.startsWith('bld_tower') || name.startsWith('bld_wall') || name === 'mesh1_003') {
     return { main: 0xdcb680, trim: 0xa98557, wood: 0x8b5a2f, cloth: 0xa84432, decal: 0xe6c47a };
   }
@@ -66,10 +85,12 @@ function materialFor(kind, style, name) {
   }
   const color = kind === 'metal' ? (style.trim ?? style.main) : (style[kind] ?? style.main);
   const metal = kind === 'metal';
+  const foliage = kind === 'atlas';
   const material = new THREE.MeshStandardMaterial({
     color,
     roughness: metal ? 0.62 : 0.94,
     metalness: metal ? 0.3 : 0.02,
+    flatShading: foliage && !name.includes('boletus'),
     transparent: kind === 'clothAlpha',
     opacity: kind === 'clothAlpha' ? 0.92 : 1,
     side: kind === 'clothAlpha' ? THREE.DoubleSide : THREE.FrontSide,
@@ -80,6 +101,8 @@ function materialFor(kind, style, name) {
 }
 
 function kindFor(materialName) {
+  if (/atlas/i.test(materialName)) return 'atlas';
+  if (/bark/i.test(materialName)) return 'bark';
   if (/metal/i.test(materialName)) return 'metal';
   if (/wood/i.test(materialName)) return 'wood';
   if (/decal/i.test(materialName)) return 'decal';
@@ -88,18 +111,56 @@ function kindFor(materialName) {
   return 'standard';
 }
 
-/** Loads every desert prop once. Safe to call repeatedly. */
+/** Two-tone vertex paint for porcini: pale stem, ochre gills, terracotta cap. */
+function paintBoletus(root) {
+  const stem = new THREE.Color(0xe8d8b4);
+  const gill = new THREE.Color(0xcbb894);
+  const cap = new THREE.Color(0xa9512f);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const g = o.geometry;
+    const pos = g.attributes.position;
+    g.computeBoundingBox();
+    const bb = g.boundingBox;
+    const h = Math.max(1e-4, bb.max.y - bb.min.y);
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const t = (pos.getY(i) - bb.min.y) / h;
+      const c = t < 0.42 ? stem : t < 0.56 ? gill : cap;
+      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    if (o.material) {
+      o.material.vertexColors = true;
+      o.material.color.setHex(0xffffff);
+      o.material.needsUpdate = true;
+    }
+  });
+}
+
+/** Drops the LOD1 billboard-card meshes that ship in the Boletus kit (no atlas texture, so they would render as solid sheets). */
+function stripBillboards(root) {
+  const doomed = [];
+  root.traverse((o) => { if (o.isMesh && /LOD1/i.test(o.name || '')) doomed.push(o); });
+  for (const o of doomed) o.removeFromParent();
+}
+
+/** Loads every desert + forest prop once. Safe to call repeatedly. */
 export function loadDesertProps() {
   if (loadPromise) return loadPromise;
   const loader = new GLTFLoader();
   loadPromise = (async () => {
-    const queue = [...PROP_NAMES];
+    const queue = [
+      ...PROP_NAMES.map((name) => ({ name, base: DESERT_BASE })),
+      ...FOREST_NAMES.map((name) => ({ name, base: FOREST_BASE })),
+    ];
     const worker = async () => {
       while (queue.length) {
-        const name = queue.shift();
+        const { name, base } = queue.shift();
         try {
-          const gltf = await loader.loadAsync(`${BASE}${name}.glb`);
+          const gltf = await loader.loadAsync(`${base}${name}.glb`);
           const root = gltf.scene;
+          stripBillboards(root);
           const style = styleFor(name);
           root.traverse((obj) => {
             if (!obj.isMesh) return;
@@ -108,12 +169,20 @@ export function loadDesertProps() {
             obj.castShadow = false;
             obj.receiveShadow = false;
           });
+          if (name === 'boletus_edulis') paintBoletus(root);
+          // Ground the solid geometry: re-centre x/z and rest the base on y=0.
+          root.updateMatrixWorld(true);
+          const first = new THREE.Box3().setFromObject(root);
+          const c = first.getCenter(new THREE.Vector3());
+          root.position.x -= c.x;
+          root.position.y -= first.min.y;
+          root.position.z -= c.z;
           root.updateMatrixWorld(true);
           const box = new THREE.Box3().setFromObject(root);
           templates.set(name, root);
           sizes.set(name, box.getSize(new THREE.Vector3()));
         } catch (err) {
-          console.warn(`Arena Ledger: desert prop ${name} could not load.`, err);
+          console.warn(`Arena Ledger: prop ${name} could not load.`, err);
         }
       }
     };
@@ -132,8 +201,9 @@ export function propSize(name) {
 
 /**
  * Clones a prop into the map at (x, z), sitting on the terrain by default.
- * opts: scale, rotY, rotX, rotZ, dy, y, collide (default true), platform,
- * shootable (default true), fallback [w, h, d] for the pre-load stand-in.
+ * opts: scale, rotY, rotX, rotZ, dy, y, collide (default true), collider ('trunk'
+ * for thin tree trunks), platform, shootable (default true), recolor (hex),
+ * recolorKinds (default ['standard']), fallback [w, h, d] for the pre-load stand-in.
  */
 export function addProp(builder, name, x, z, opts = {}) {
   const scale = opts.scale ?? 1;
@@ -147,15 +217,18 @@ export function addProp(builder, name, x, z, opts = {}) {
       collide: opts.collide !== false, rotY: opts.rotY || 0, shootable: opts.shootable !== false,
     });
   }
-  const obj = template.clone(true);
+  const inner = template.clone(true);
+  const obj = new THREE.Group();
+  obj.add(inner);
   obj.position.set(x, y, z);
   obj.rotation.set(opts.rotX || 0, opts.rotY || 0, opts.rotZ || 0);
   obj.scale.setScalar(scale);
   if (opts.recolor) {
+    const kinds = opts.recolorKinds || ['standard'];
     obj.traverse((child) => {
       if (!child.isMesh) return;
       const mat = child.material;
-      if (mat && mat.userData && mat.userData.kind === 'standard') {
+      if (mat && mat.userData && kinds.includes(mat.userData.kind)) {
         child.material = mat.clone();
         child.material.color.setHex(opts.recolor);
       }
@@ -163,8 +236,17 @@ export function addProp(builder, name, x, z, opts = {}) {
   }
   builder.group.add(obj);
   if (opts.collide !== false) {
-    obj.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(obj);
+    let box;
+    if (opts.collider === 'trunk') {
+      // Thin trunk collider so the canopy never blocks movement.
+      const size = sizes.get(name) || new THREE.Vector3(2, 6, 2);
+      const w = Math.min(1.6, Math.max(0.55, size.x * scale * 0.07));
+      const h = Math.min(5.0, Math.max(1.5, size.y * scale * 0.35));
+      box = new THREE.Box3(new THREE.Vector3(x - w, y, z - w), new THREE.Vector3(x + w, y + h, z + w));
+    } else {
+      obj.updateMatrixWorld(true);
+      box = new THREE.Box3().setFromObject(obj);
+    }
     builder.colliders.push(box);
     if (opts.platform) builder.platforms.push(box);
   }
