@@ -6,7 +6,7 @@ import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
-import { createRewards } from './rewards.js?v=17';
+import { createRewards } from './rewards.js?v=18';
 import { createReferee } from './referee.js?v=1';
 import { MAPS, getMap } from './maps.js?v=3';
 import { findWalkablePath } from './navigation.js';
@@ -3566,6 +3566,7 @@ $('multiplayer-reward-btn').addEventListener('click', () => {
 $('match-end-rewards-btn').addEventListener('click', () => rewards.open(rewardRound?.id));
 
 let walletActionBusy = false;
+let walletClaimBusy = false;
 let walletNoteTimer = 0;
 function walletNote(message, tone = '') {
   const note = $('wallet-note');
@@ -3601,6 +3602,80 @@ async function refreshWalletBalance() {
   }
 }
 
+function rewardsRealmPath() {
+  const wallet = window.ArenaWallet;
+  const cfg = wallet && typeof wallet.getRewardsConfig === 'function' ? wallet.getRewardsConfig() : null;
+  return cfg && cfg.realmPath ? cfg.realmPath : '';
+}
+
+function formatRewardsAmount(ugnot) {
+  const value = Number(ugnot) / 1e6;
+  if (!Number.isFinite(value)) return '0.0000';
+  return value.toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: 6 });
+}
+
+async function refreshWalletRewards() {
+  const wallet = window.ArenaWallet;
+  const pill = $('wallet-rewards');
+  if (!pill) return;
+  const account = wallet && typeof wallet.getAddress === 'function' ? wallet.getAddress() : '';
+  const realm = rewardsRealmPath();
+  if (!wallet || !wallet.isConnected || !wallet.isConnected() || !account || !realm || typeof wallet.readRewardView !== 'function') {
+    pill.classList.add('hidden');
+    return;
+  }
+  try {
+    const raw = await wallet.readRewardView(realm, 'claim/' + account);
+    const amount = Number(raw);
+    $('wallet-rewards-amount').textContent = formatRewardsAmount(Number.isFinite(amount) ? amount : 0);
+    const button = $('wallet-claim-btn');
+    button.disabled = walletClaimBusy || !(amount > 0);
+    button.textContent = walletClaimBusy ? 'CLAIMING…' : 'CLAIM';
+    pill.title = `Rewards claimable from the arena · ${wallet.getNetworkConfig().name}`;
+    pill.classList.remove('hidden');
+  } catch (error) {
+    pill.classList.add('hidden');
+  }
+}
+
+/** Pulls the caller's accrued rewards straight out of the realm (one Adena call). */
+async function claimWalletRewards() {
+  const wallet = window.ArenaWallet;
+  if (!wallet || walletClaimBusy) return;
+  const account = wallet.getAddress && wallet.getAddress();
+  const realm = rewardsRealmPath();
+  if (!account || !realm) {
+    walletNote('Connect Adena on a network with a rewards realm first.', 'error');
+    return;
+  }
+  walletClaimBusy = true;
+  $('wallet-claim-btn').disabled = true;
+  $('wallet-claim-btn').textContent = 'CLAIMING…';
+  try {
+    const result = await wallet.callRealm('ClaimRewards', [], '', realm);
+    if (!result.ok) {
+      walletNote(result.error, 'error');
+      return;
+    }
+    walletNote('Claim submitted. Waiting for the payout…', 'success');
+    let cleared = false;
+    for (let attempt = 0; attempt < 16; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      try {
+        const raw = await wallet.readRewardView(realm, 'claim/' + account);
+        if ((Number(raw) || 0) === 0) { cleared = true; break; }
+      } catch (error) { /* keep polling */ }
+    }
+    walletNote(cleared ? 'Rewards claimed to your wallet.' : 'Claim submitted. Rewards will clear once the chain confirms.', cleared ? 'success' : '');
+  } catch (error) {
+    walletNote(error.message || String(error), 'error');
+  } finally {
+    walletClaimBusy = false;
+    await refreshWalletRewards();
+    await refreshWalletBalance();
+  }
+}
+
 function refreshWalletUI() {
   const wallet = window.ArenaWallet;
   const connected = !!(wallet && typeof wallet.isConnected === 'function' && wallet.isConnected());
@@ -3614,6 +3689,7 @@ function refreshWalletUI() {
   const paidPanel = $('paid-room-panel');
   if (paidPanel && !paidPanel.classList.contains('hidden')) paidRoomWalletLabel();
   refreshWalletBalance();
+  refreshWalletRewards();
 }
 
 function networkShort() {
@@ -3827,6 +3903,8 @@ $('waiting-room-pay-btn').addEventListener('click', () => { payWaitingRoomEntry(
 $('practice-btn').addEventListener('click', startPractice);
 $('weapon-details-btn').addEventListener('click', () => $('weapon-details-dialog').showModal());
 $('wallet-connect-btn').addEventListener('click', () => { connectAdena(); });
+$('wallet-claim-btn').addEventListener('click', () => { claimWalletRewards(); });
+window.addEventListener('arena:rewards-changed', () => { refreshWalletRewards(); refreshWalletBalance(); });
 $('respawn-btn').addEventListener('click', completeRespawn);
 $('topup-btn').addEventListener('click', topUpForRespawn);
 $('return-btn').addEventListener('click', returnToLobby);
@@ -3985,8 +4063,8 @@ if (inviteCode) {
 }
 paintNetworkSwitch();
 initializeWallet().catch((error) => { console.error(error); walletNote(error.message || String(error), 'error'); });
-setInterval(() => { if (!document.hidden) refreshWalletBalance(); }, 20000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshWalletBalance(); });
+setInterval(() => { if (!document.hidden) { refreshWalletBalance(); refreshWalletRewards(); } }, 20000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshWalletBalance(); refreshWalletRewards(); } });
 
 // Small inspection surface for demos and automated smoke tests.
 window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards, referee };

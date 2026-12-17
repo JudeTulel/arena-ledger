@@ -14,7 +14,7 @@
   <meta name="gnoconnect:chainid" content="onyx-1" />
   <meta name="gnoconnect:txdomains" content="auto,onyx.testnets.gno.land" />
   <title>Arena Ledger — Multiplayer FPS</title>
-  <link rel="stylesheet" href="./style.css?v=35" />
+  <link rel="stylesheet" href="./style.css?v=38" />
   <script type="importmap">
   {
     "imports": {
@@ -141,6 +141,11 @@
             <button type="button" data-network-option="mainnet" aria-pressed="false">MAINNET</button>
           </div>
           <div class="wallet-balance hidden" id="wallet-balance" title="Wallet balance"><span id="wallet-balance-amount">0.00</span><small>GNOT</small></div>
+          <div class="wallet-rewards hidden" id="wallet-rewards" title="Rewards claimable from the arena">
+            <span class="wallet-rewards-label">REWARDS</span>
+            <strong id="wallet-rewards-amount">0.0000</strong><small>GNOT</small>
+            <button id="wallet-claim-btn" type="button" disabled>CLAIM</button>
+          </div>
           <button id="wallet-connect-btn" class="wallet-top-btn" type="button">CONNECT ADENA</button>
           <span id="wallet-note" class="wallet-note" role="status" aria-live="polite"></span>
         </div>
@@ -407,6 +412,6 @@
   </div>
 
   <script src="./wallet.js?v=10"></script>
-  <script type="module" src="./game.js?v=87"></script>
+  <script type="module" src="./game.js?v=88"></script>
 </body>
 </html>

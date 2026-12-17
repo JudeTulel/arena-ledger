@@ -330,13 +330,15 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       }, 12, 350);
     }
     await refresh();
+    window.dispatchEvent(new Event('arena:rewards-changed'));
   });
   bind('rewards-dispute', async () => { if ((await transaction('Dispute', [code()])).confirmed) await refresh(); });
   bind('rewards-expire', async () => { if ((await transaction('Expire', [code()])).confirmed) await refresh(); });
   bind('rewards-claim', async () => {
     const account = await address();
     if (Number(await read('claim/' + account)) <= 0) throw new Error('This wallet has no prize or refund available.');
-    await transaction('ClaimRewards');
+    const result = await transaction('ClaimRewards');
+    if (result.ok) window.dispatchEvent(new Event('arena:rewards-changed'));
   });
 
   /* ----------------------------- settlement view --------------------------- */
@@ -565,6 +567,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       if (!result.ok) return;
       const account = window.ArenaWallet.getAddress();
       if (account) settlement.pending = { id: settlement.id, account, table: approved };
+      window.dispatchEvent(new Event('arena:rewards-changed'));
       settlementEl('settlement-status').textContent = 'Vote submitted. Recording on chain…';
       await refreshSettlement();
       for (let attempt = 0; attempt < 10 && settlement.pending; attempt++) {
@@ -576,7 +579,8 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     run('settlement-claim', async () => {
       const account = await address();
       if (Number(await read('claim/' + account)) <= 0) throw new Error('Nothing to claim for this wallet.');
-      await transaction('ClaimRewards');
+      const result = await transaction('ClaimRewards');
+      if (result.ok) window.dispatchEvent(new Event('arena:rewards-changed'));
     });
     settlementEl('settlement-lobby').addEventListener('click', () => closeSettlement(true));
   }());
