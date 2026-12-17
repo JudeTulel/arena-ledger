@@ -115,6 +115,15 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     return match.result || match.proposal || localTable();
   }
 
+  function prizeSplit(pool, count, entry) {
+    if (count <= 1) return [pool];
+    if (count === 2) return [pool, 0];
+    if (count === 3) return pool <= entry ? [pool, 0, 0] : [pool - entry, entry, 0];
+    const second = Math.floor(pool * 30 / 100);
+    const third = Math.floor(pool * 10 / 100);
+    return [pool - second - third, second, third];
+  }
+
   function renderTable(table) {
     const output = $('rewards-results');
     output.replaceChildren();
@@ -123,9 +132,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     const order = match.roster.map((account, index) => ({account, index, kills: scores[index][0], deaths: scores[index][1]}))
       .sort((a, b) => b.kills - a.kills || a.index - b.index);
     const pool = match.prizePool + match.boost;
-    const second = Math.floor(pool * 30 / 100);
-    const third = Math.floor(pool * 10 / 100);
-    const payouts = [pool - second - third, second, third];
+    const payouts = prizeSplit(pool, match.roster.length, match.entry);
     const element = document.createElement('table');
     element.innerHTML = '<thead><tr><th>Rank</th><th>Wallet</th><th>Kills</th><th>Deaths</th><th>Payout (GNOT)</th></tr></thead>';
     const body = element.createTBody();
@@ -342,12 +349,6 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
     return value.length > 12 ? `${value.slice(0, 6)}…${value.slice(-4)}` : value;
   }
 
-  function prizeSplit(pool) {
-    const second = Math.floor(pool * 30 / 100);
-    const third = Math.floor(pool * 10 / 100);
-    return [pool - second - third, second, third];
-  }
-
   function settlementRows(list, table, ballots, account) {
     const scores = new Map();
     if (table) {
@@ -357,7 +358,7 @@ export function createRewards({ connectWallet, selectedMap, selectedMinimum, pla
       });
     }
     const pool = (list.prizePool || 0) + (list.boost || 0);
-    const payouts = prizeSplit(pool);
+    const payouts = prizeSplit(pool, list.roster.length, list.entry);
     const ranked = list.roster.map((wallet, index) => {
       const score = scores.get(wallet);
       return { wallet, index, kills: score ? score.kills : null, deaths: score ? score.deaths : null };

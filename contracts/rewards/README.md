@@ -30,7 +30,10 @@ Keep the game off chain; put only the dispute surface on chain.
 2. When the round ends, every seated wallet submits the table it observed
    (`kills:deaths` per seat) in one transaction.
 3. The realm resolves once a strict majority of the frozen roster has submitted
-   the same table, then credits 60/30/10 of the pool to the top three.
+   the same table, then credits the prizes: 1v1 pays the winner the whole pool;
+   a 3-player room refunds second place's entry and pays the rest to the
+   winner (the last seat gets nothing); four or more seats split 60/30/10
+   among the top three.
 4. No majority before the deadline? Anyone may call `Expire`; every seat is
    refunded in full and any reserved boost returns to the community pool.
 5. Balances are pull-based (`ClaimRewards`), so a payout never depends on the
@@ -64,7 +67,8 @@ roster, resolution, refunds — and nowhere else.**
 
 ## Protocol summary
 
-- 3–10 seats per room; entry 1 ugnot to 1,000,000,000,000 ugnot per seat.
+- 2–10 seats per room (1v1 head-to-head allowed); entry 1 ugnot to
+  1,000,000,000,000 ugnot per seat.
 - Private rooms: 3% of the combined entries to the deployer. Quick Play: 40% of
   each entry to the community pool, the rest reserved as ranked prizes. Shares
   round down to whole ugnot.

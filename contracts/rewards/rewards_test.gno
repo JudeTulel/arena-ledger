@@ -33,7 +33,9 @@ func TestMajoritySettlesOnce(t *testing.T) {
 	if !m.closed || m.result != table {
 		t.Fatal("majority did not settle")
 	}
-	if Claimable(bob) != 4320000 || Claimable(carol) != 2160000 || Claimable(alice) != 720000 {
+	// 3-player rule: the last seat is not paid, second place gets its entry
+	// back and the winner takes the rest. Pool = 3.6M + 3.6M boost = 7.2M.
+	if Claimable(bob) != 5200000 || Claimable(carol) != 2000000 || Claimable(alice) != 0 {
 		t.Fatal("incorrect prize split")
 	}
 	if community-before != 2400000 {
@@ -163,14 +165,16 @@ func TestThreeWalletMatchAndClaim(cur realm, t *testing.T) {
 	}
 	testing.SetRealm(testing.NewUserRealm(bob))
 	Vote(cross(cur), id, "3:1,2:2,1:3")
-	if Claimable(alice) != 4403 || Claimable(bob) != 2201 || Claimable(carol) != 733 ||
+	// 3-player rule: 1st gets pool-entry (7337-2521), 2nd gets the entry back,
+	// 3rd gets nothing. The 3% fee (226) still goes to the deployer.
+	if Claimable(alice) != 4816 || Claimable(bob) != 2521 || Claimable(carol) != 0 ||
 		bank.GetCoin(admin, "ugnot")-deployerBefore != 226 || community != 10000 {
 		t.Fatal("custom entry was not fully allocated")
 	}
 	testing.SetRealm(testing.NewUserRealm(alice))
 	before := bank.GetCoin(alice, "ugnot")
 	ClaimRewards(cross(cur))
-	if bank.GetCoin(alice, "ugnot")-before != 4403 || Claimable(alice) != 0 {
+	if bank.GetCoin(alice, "ugnot")-before != 4816 || Claimable(alice) != 0 {
 		t.Fatal("claim did not move GNOT and clear liability")
 	}
 }
@@ -194,5 +198,60 @@ func TestPublicQuickPlayCostsTwoGNOT(cur realm, t *testing.T) {
 	JoinMatch(cross(cur), id)
 	if len(get(id).roster) != 2 {
 		t.Fatal("Quick Play did not register both funded seats")
+	}
+}
+
+func TestHeadToHeadAllowsTwoPlayers(cur realm, t *testing.T) {
+	oldClaims := claims
+	claims = make(map[address]int64)
+	defer func() { claims = oldClaims }()
+	const id = "headtohead01"
+	alice := address("g16aehkv63k62ege7z7c7g5zc58mljklvtdkxd3u")
+	bob := address("g1wymu47drhr0kuq2098m792lytgtj2nyx77yrsm")
+	const entry int64 = 3000
+	payment := chain.Coins{{Denom: "ugnot", Amount: entry}}
+	realmAddress := unsafe.CurrentRealm().Address()
+	testing.IssueCoins(realmAddress, chain.Coins{{Denom: "ugnot", Amount: 2 * entry}})
+	defer delete(matches, id)
+
+	// One seat is still rejected: the smallest room is 1v1.
+	testing.SetRealm(testing.NewUserRealm(alice))
+	testing.SetOriginSend(payment)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("a one-seat room was accepted")
+			}
+		}()
+		openMatch(alice, id, "foundry", 1, false, entry, 60)
+	}()
+
+	OpenPaid(cross(cur), id, "foundry", 2, entry, 60)
+	if len(get(id).roster) != 1 || get(id).minimum != 2 {
+		t.Fatal("1v1 host seat was not registered")
+	}
+	testing.SetRealm(testing.NewUserRealm(bob))
+	testing.SetOriginSend(payment)
+	JoinMatch(cross(cur), id)
+	if len(get(id).roster) != 2 {
+		t.Fatal("1v1 guest seat was not registered")
+	}
+
+	testing.SetOriginSend(nil)
+	testing.SetRealm(testing.NewUserRealm(alice))
+	Start(cross(cur), id)
+	testing.SkipHeights(16 + 60) // past the start lead-in and the 60s round
+
+	table := "1:2,4:0"
+	testing.SetRealm(testing.NewUserRealm(alice))
+	Vote(cross(cur), id, table)
+	if get(id).closed {
+		t.Fatal("a single vote settled a 1v1")
+	}
+	testing.SetRealm(testing.NewUserRealm(bob))
+	Vote(cross(cur), id, table)
+	// Fee 2*3000*3/100 = 180; pool 6000-180 = 5820, all to the winner (bob).
+	if !get(id).closed || Claimable(bob) != 5820 || Claimable(alice) != 0 {
+		t.Fatal("1v1 did not pool both entries to the winner")
 	}
 }
