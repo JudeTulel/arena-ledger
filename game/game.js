@@ -852,6 +852,14 @@ function attachSoldierModel(entity) {
   entity.anim = { mixer, actions, current: null, desired: null, action: null };
   mixer.addEventListener('finished', ({ action: finished }) => {
     if (entity.anim.current !== finished || !entity.anim.action) return;
+    if (entity.anim.actions.death === finished) {
+      // Hold the last frame of the death clip on the corpse; pose/knockback are
+      // cleared when the entity respawns (clearDeathPose).
+      entity.anim.current = null;
+      entity.anim.desired = null;
+      entity.anim.action = null;
+      return;
+    }
     finished.fadeOut(0.12);
     entity.anim.current = null;
     entity.anim.desired = null;
@@ -958,6 +966,85 @@ function playClip(ent, name, loop = false, blend = 0.18) {
   anim.current = next;
   anim.desired = name;
   anim.action = loop ? null : name;
+}
+
+// How long a death clip takes to play at its current playback rate.
+function deathClipMs(ent) {
+  const action = ent && ent.anim && ent.anim.actions && ent.anim.actions.death;
+  if (!action) return 1600;
+  const rate = Math.max(0.4, Math.min(3, action.timeScale || 1));
+  return (action.getClip().duration / rate) * 1000;
+}
+
+// Clears the held corpse pose and blast knockback when an entity comes back.
+function clearDeathPose(ent) {
+  const anim = ent && ent.anim;
+  if (anim && anim.actions && anim.actions.death) {
+    anim.actions.death.stop();
+    anim.actions.death.paused = false;
+  }
+  if (ent) {
+    ent.knock = null;
+    if (ent.group) ent.group.rotation.x = 0;
+  }
+}
+
+// Throws an entity away from a blast centre: horizontal shove + upward lift,
+// then gravity/bounce until it settles. Works on corpses (thrown clear) and
+// living bots (staggered back for a moment).
+function flingEntity(ent, point, power = 0.6) {
+  if (!ent || !ent.group) return;
+  const pos = ent.group.position;
+  let dx = pos.x - point.x;
+  let dz = pos.z - point.z;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-3) { dx = 0; dz = 1; } else { dx /= len; dz /= len; }
+  const strength = 6.5 + 4.5 * power;
+  ent.knock = {
+    vx: dx * strength, vz: dz * strength,
+    vy: 3.2 + 2.6 * power, air: true, t: 0,
+  };
+}
+
+// Integrates knockback for a bot, dead or alive. Called from updateBots.
+function updateBotKnock(bot, dt) {
+  const k = bot.knock;
+  if (!k) return;
+  const pos = bot.group.position;
+  k.t += dt;
+  pos.x += k.vx * dt;
+  pos.z += k.vz * dt;
+  const damp = Math.exp(-(k.air ? 1.1 : 5.2) * dt);
+  k.vx *= damp;
+  k.vz *= damp;
+  const groundY = state.world ? state.world.floorAt(pos.x, pos.z, pos.y + 0.3) : 0;
+  if (k.air) {
+    k.vy -= 20 * dt;
+    pos.y += k.vy * dt;
+    if (pos.y <= groundY) {
+      pos.y = groundY;
+      if (k.vy < -3.0) {
+        k.vy = -k.vy * 0.28;
+        k.vx *= 0.5;
+        k.vz *= 0.5;
+      } else {
+        k.vy = 0;
+        k.air = false;
+      }
+    }
+  } else {
+    pos.y = groundY;
+  }
+  // The body leans back while airborne, then settles into the death pose.
+  if (bot.dead) {
+    bot.group.rotation.x = THREE.MathUtils.damp(bot.group.rotation.x, k.air ? 0.55 : 0, 6, dt);
+  }
+  const b = state.world && state.world.bounds;
+  if (b) {
+    pos.x = Math.max(b.minX + 0.7, Math.min(b.maxX - 0.7, pos.x));
+    pos.z = Math.max(b.minZ + 0.7, Math.min(b.maxZ - 0.7, pos.z));
+  }
+  if (!k.air && Math.hypot(k.vx, k.vz) < 0.3 && k.t > 0.5) bot.knock = null;
 }
 
 function playHitReaction(ent, speed = 0) {
@@ -1206,6 +1293,7 @@ function pickSpawnSpot(occupied = [], minSpacing = 7) {
 }
 
 function resetPlayer() {
+  clearDeathPose(state.playerAvatar);
   const char = characterById(state.charId);
   state.maxHp = char.hp;
   state.hp = char.hp;
@@ -1812,7 +1900,9 @@ function explode(point, weapon, excludedEntity = null) {
     const centre = ent.group.position.clone().setY(1.1);
     const d = centre.distanceTo(point);
     if (d < radius) {
-      applyHit(ent, weapon.damage * (1 - d / radius), weapon, centre);
+      const power = 1 - d / radius;
+      applyHit(ent, weapon.damage * power, weapon, centre);
+      if (ent.kind !== 'remote') flingEntity(ent, point, ent.dead ? Math.max(0.6, power) : power * 0.6);
       if (ent.dead) {
         killed += 1;
         vfx.skull(ent.group.position);
@@ -2137,6 +2227,7 @@ function detonateGrenade(g, index) {
     const falloff = 1 - d / weapon.splash;
     const damage = weapon.damage * (weapon.minFalloff + (1 - weapon.minFalloff) * falloff);
     applyHit(ent, damage, weapon, chest);
+    if (ent.kind !== 'remote') flingEntity(ent, point, ent.dead ? Math.max(0.65, falloff) : falloff * 0.65);
     if (ent.dead) {
       killed += 1;
       vfx.skull(ent.group.position);
@@ -2362,10 +2453,15 @@ function renderMatchTable() {
 
 function registerKill(ent, weapon) {
   ent.dead = true;
-  ent.respawnAt = performance.now() + 2600;
   playSound('deathSound', ent, 0.9);
   playClip(ent, 'death');
-  ent.hideAt = performance.now() + 520;
+  // Show the fall at 1.35x, keep the body until the clip has fully played and
+  // only then hide it; respawn shortly after the corpse is gone.
+  const deathAction = ent.anim && ent.anim.actions && ent.anim.actions.death;
+  if (deathAction) deathAction.timeScale = 1.35;
+  const deathMs = deathClipMs(ent);
+  ent.hideAt = performance.now() + deathMs + 140;
+  ent.respawnAt = performance.now() + Math.max(2600, deathMs + 950);
 
   state.kills++;
   boardEntry(myId, state.callsign, state.charId).kills = state.kills;
@@ -2436,9 +2532,14 @@ function killPlayer() {
   state.hp = 0;
   releasePlayerTrigger();
   playSound('deathSound', state.playerAvatar, 0.9);
+  if (state.playerAvatar && state.playerAvatar.anim) {
+    playClip(state.playerAvatar, 'death');
+    const deathAction = state.playerAvatar.anim.actions.death;
+    if (deathAction) deathAction.timeScale = 1.35;
+  }
   if (document.pointerLockElement) document.exitPointerLock();
   state.autoRespawn = canAutoRespawn(balanceAtDeath);
-  state.respawnAt = state.autoRespawn ? performance.now() + 2000 : 0;
+  state.respawnAt = state.autoRespawn ? performance.now() + Math.max(2000, deathClipMs(state.playerAvatar) + 450) : 0;
   $('respawn-title').textContent = 'DOWNED';
   $('respawn-sub').innerHTML = state.autoRespawn
     ? 'RESPAWNING IN <b id="respawn-count">2</b>…'
@@ -2691,19 +2792,28 @@ function updatePlayer(dt, now) {
 function updateBots(dt, now) {
   for (const bot of state.bots) {
     if (bot.dead) {
+      if (bot.knock) updateBotKnock(bot, dt);
       if (bot.hideAt && now >= bot.hideAt) { bot.group.visible = false; bot.hideAt = 0; }
       if (now >= bot.respawnAt) {
         bot.dead = false;
         bot.hp = bot.maxHp;
         bot.group.visible = true;
+        clearDeathPose(bot);
         const occupied = state.bots.filter(other => other !== bot && !other.dead).map(other => other.group.position);
         for (const remote of state.remotes.values()) if (!remote.dead) occupied.push(remote.group.position);
         if (state.started) occupied.push(new THREE.Vector3(state.pos.x, 0, state.pos.z));
         bot.group.position.copy(pickSpawnSpot(occupied, 8));
         bot.spawn.copy(bot.group.position);
         chooseBotWaypoint(bot);
+        playClip(bot, 'idle', true, 0.1);
       }
       continue;
+    }
+
+    if (bot.knock) {
+      updateBotKnock(bot, dt);
+      if (bot.knock && (bot.knock.t < 0.45 || bot.knock.air)) continue;
+      bot.knock = null;
     }
 
     const pos = bot.group.position;
@@ -2844,15 +2954,18 @@ function syncRemotes(dt, now) {
       if (s.killerId === myId) registerKill(remote, weaponById(state.weaponId));
       else {
         remote.dead = true;
-        remote.hideAt = now + 520;
         playSound('deathSound', remote, 0.9);
         playClip(remote, 'death');
+        const deathAction = remote.anim && remote.anim.actions && remote.anim.actions.death;
+        if (deathAction) deathAction.timeScale = 1.35;
+        remote.hideAt = now + deathClipMs(remote) + 140;
       }
     } else if (!s.dead && remote.dead) {
       remote.dead = false;
       remote.hp = remote.maxHp;
       remote.group.visible = true;
       remote.hideAt = 0;
+      clearDeathPose(remote);
       playClip(remote, 'idle', true, 0.08);
     }
     if (remote.dead && remote.hideAt && now >= remote.hideAt) { remote.group.visible = false; remote.hideAt = 0; }
@@ -2867,7 +2980,7 @@ function syncRemotes(dt, now) {
       );
     }
     const remoteSpeed = Math.hypot(remote.group.position.x - prevRemoteX, remote.group.position.z - prevRemoteZ) / Math.max(dt, 0.001);
-    updateLocomotion(remote, remoteSpeed);
+    if (!remote.dead) updateLocomotion(remote, remoteSpeed);
     if (Array.isArray(s.rot) && s.rot.length >= 1) {
       let delta = s.rot[0] - remote.group.rotation.y;
       while (delta > Math.PI) delta -= Math.PI * 2;
