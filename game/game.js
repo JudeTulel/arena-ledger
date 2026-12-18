@@ -18,7 +18,7 @@ import {
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD,
   levelForXp, levelProgress, characterById, weaponById, cssColor, modelAssets
-} from './weapons.js?v=5';
+} from './weapons.js?v=7';
 import { applyTokenDelta, canAutoRespawn, TOKEN_LOSS_PER_DEATH, AUTO_RESPAWN_MINIMUM, tokensNeededToRespawn } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
@@ -203,6 +203,7 @@ let viewModel = null;
 const activeAvatars = new Set();
 const lobbyPreviews = [];
 const weaponModelCache = new Map();
+let launcherWarheadTemplate = null; // { object, center, scale } cloned from the RPG-7's front rocket
 // Character model bundles keyed by asset filename (soldier.glb, marine.glb, ...).
 const characterModels = new Map();
 let menuDanceClip = null;
@@ -617,9 +618,8 @@ function createLauncherAssembly() {
 
 function createWeaponAssembly(id) {
   const weapon = weaponById(id);
-  if (id === 'launcher') return createLauncherAssembly();
   const source = weapon.modelAsset && weaponModelCache.get(weapon.modelAsset);
-  if (!source) return createProceduralWeapon(id);
+  if (!source) return id === 'launcher' ? createLauncherAssembly() : createProceduralWeapon(id);
   const assembly = new THREE.Group();
   const mount = new THREE.Group();
   mount.rotation.y = Math.PI / 2; // Convert the prepared +X barrel direction to character forward (-Z).
@@ -653,6 +653,23 @@ function createWeaponAssembly(id) {
   mount.add(muzzlePoint);
   assembly.add(mount);
   assembly.userData.muzzlePoint = muzzlePoint;
+  if (id === 'launcher') {
+    // The RPG-7 GLB carries its front conical rocket as its own node
+    // (RPG7_Warhead, geometry x > 0.525 along the barrel, tip at +X).
+    const modelWarhead = model.getObjectByName('RPG7_Warhead');
+    const sourceWarhead = source.getObjectByName('RPG7_Warhead');
+    if (modelWarhead) assembly.userData.warhead = modelWarhead;
+    if (sourceWarhead && !launcherWarheadTemplate) {
+      const tplObject = sourceWarhead.clone(true);
+      tplObject.updateMatrixWorld(true);
+      const tplBounds = new THREE.Box3().setFromObject(tplObject);
+      launcherWarheadTemplate = {
+        object: tplObject,
+        center: tplBounds.getCenter(new THREE.Vector3()),
+        scale: size.x > 0 ? (weapon.visualLength || 1.45) / size.x : 1
+      };
+    }
+  }
   return assembly;
 }
 
@@ -1571,8 +1588,12 @@ function buildViewModel() {
     // Shoulder-carried side view: the launcher sits to the right and below the
     // sight line, angled in so the tube's flank shows and its muzzle converges
     // on the reticle — much more natural than staring straight down the rear.
+    // Tucked into the lower-right like the old launcher: rear near the camera,
+    // tube mostly pointing forward with only a slight inward cant, so the
+    // visible launcher stays in the corner and the warhead tip sits right of
+    // and below the reticle instead of crossing the middle of the screen.
     viewModel.userData.adsPose = {
-      x: 0.16, y: -bore.y - 0.127, z: -0.58 - bounds.max.z, rx: 0.085, ry: 0.18
+      x: 0.72, y: -0.25, z: -0.86, rx: 0.045, ry: 0.05
     };
   } else {
     viewModel.userData.adsPose = { x: -bore.x, y: -bounds.max.y - 0.014, z: -0.46 - bounds.max.z, rx: 0, ry: 0 };
@@ -1771,6 +1792,36 @@ function avatarMuzzleWorld(entity) {
 // Flying rocket: same conical warhead shape as the launcher's detachable front
 // half, with a glowing hazard nose and tail fins, pointing along its velocity.
 function buildRocketProjectile() {
+  const tpl = launcherWarheadTemplate;
+  if (tpl) {
+    // Same geometry as the launcher's detachable front half, centred on its own
+    // bounds, turned so the warhead's +X nose points to -Z, and scaled to match.
+    const holder = new THREE.Group();
+    const scaled = new THREE.Group();
+    scaled.scale.setScalar(tpl.scale);
+    const turned = new THREE.Group();
+    turned.rotation.y = Math.PI / 2; // +X -> -Z
+    const piece = tpl.object.clone(true);
+    piece.position.sub(tpl.center);
+    piece.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.userData.sharedGeometry = true; // geometry stays owned by the cached GLB
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      if (obj.material) {
+        obj.material = obj.material.clone();
+        if (obj.material.emissive) {
+          obj.material.emissive.setHex(0x5a2410);
+          obj.material.emissiveIntensity = 0.55;
+        }
+      }
+    });
+    turned.add(piece);
+    scaled.add(turned);
+    holder.add(scaled);
+    // Nudge the visual centre up slightly so the rocket sits on the flight line.
+    return holder;
+  }
   const group = new THREE.Group();
   const olive = new THREE.MeshStandardMaterial({ color: 0x8b9a67, roughness: 0.7, metalness: 0.15, emissive: 0x1c2412, emissiveIntensity: 0.7 });
   const hazard = new THREE.MeshStandardMaterial({ color: 0xff7046, roughness: 0.5, metalness: 0.1, emissive: 0xc23a12, emissiveIntensity: 0.9 });
@@ -1874,8 +1925,10 @@ function disposeProjectile(projectile) {
   scene.remove(projectile.mesh, projectile.trail);
   projectile.mesh.traverse((obj) => {
     if (!obj.isMesh) return;
-    obj.geometry.dispose();
-    for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) mat?.dispose?.();
+    if (!obj.userData.sharedGeometry) obj.geometry.dispose();
+    if (!obj.userData.sharedMaterial) {
+      for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) mat?.dispose?.();
+    }
   });
   projectile.trail.geometry.dispose();
   projectile.trail.material.dispose();

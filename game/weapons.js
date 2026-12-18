@@ -73,8 +73,9 @@ export const WEAPONS = [
   {
     id: 'launcher', name: 'LAUNCHER', level: 3, damage: 92, rpm: 52, magazine: 1,
     spread: 0.006, range: 130, projectileSpeed: 74, pellets: 1, reload: 2.6, auto: false,
-    splash: 5.5, visualLength: 1.08,
-    color: 0xff6f91, blurb: 'Single-tube rocket launcher: fires its conical warhead, then reloads.'
+    splash: 5.5, visualLength: 1.18,
+    modelAsset: 'rpg7.glb', modelYaw: 0, gripX: 0.5, gripY: 0.30, muzzleY: 0.482,
+    color: 0xff6f91, blurb: 'RPG-7: fires its front conical warhead as the projectile, then reloads.'
   }
 ];
 
