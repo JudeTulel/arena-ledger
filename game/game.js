@@ -1854,6 +1854,11 @@ const GRENADE = {
   size: 0.13,
   holdFrame: 51,      // clip frame the wind-up freezes on while G is held
   holdTime: 51 / 30,  // 1.7 s of clip time (Blender frame N lands at t = N/30 in the GLB)
+  // The right hand peaks forward at ~1.94 s of the 3.23 s toss clip (velocity
+  // peaks ~1.82 s). Release the grenade at frame 56 while the arm is still
+  // driving through the throw, then let the follow-through finish playing.
+  releaseFrame: 56,
+  releaseTime: 56 / 30,
   releaseRate: 1.6,   // playback rate after release keeps the follow-through snappy
 };
 
@@ -1874,8 +1879,9 @@ function cancelGrenadeCook() {
 }
 
 // Hold G to wind up the throw: the toss clip plays to frame 51 and freezes
-// there for as long as the key is down. Releasing lets the clip play out and
-// the grenade leaves the hand on its last frame (updateGrenadeCook).
+// there for as long as the key is down. Releasing lets the clip play on and the
+// grenade leaves the hand at frame 56 (mid throw, before the follow-through
+// finishes) so it flies while the animation completes (updateGrenadeCook).
 function startGrenadeCook(now = performance.now()) {
   if (!state.started || !state.world || state.dead || state.roundEnded) return false;
   if (state.grenadeCook) return true;
@@ -1887,7 +1893,9 @@ function startGrenadeCook(now = performance.now()) {
   if (!action) return false;
   action.paused = false;
   action.timeScale = 1;
-  state.grenadeCook = { action, phase: 'windup', holdTime: GRENADE.holdTime, dur: action.getClip().duration };
+  state.grenadeCook = {
+    action, phase: 'windup', holdTime: GRENADE.holdTime, releaseTime: GRENADE.releaseTime, dur: action.getClip().duration
+  };
   return true;
 }
 
@@ -1909,8 +1917,10 @@ function updateGrenadeCook() {
   const action = cook.action;
   if (!anim || anim.current !== action) {
     // The mixer clears `current` when the clip finishes, but a hit reaction
-    // also replaces it mid-clip. Only a clip that reached its end throws.
-    if (cook.phase === 'release' && action.time >= cook.dur - 0.05) finishGrenadeThrow();
+    // also replaces it mid-clip. Only a clip that reached the release point
+    // (or its very end, as a safety net) throws.
+    const releaseAt = cook.releaseTime ?? cook.dur - 0.05;
+    if (cook.phase === 'release' && action.time >= Math.min(releaseAt, cook.dur - 0.03)) finishGrenadeThrow();
     else cancelGrenadeCook();
     return;
   }
@@ -1921,13 +1931,17 @@ function updateGrenadeCook() {
       cook.phase = 'held';
     }
   } else if (cook.phase === 'release') {
-    if (action.time >= cook.dur - 0.02) finishGrenadeThrow();
+    // Throw at the release frame, not at the clip's end: the arm is still
+    // swinging through its completion while the grenade is already in flight.
+    if (action.time >= (cook.releaseTime ?? cook.dur - 0.02)) finishGrenadeThrow();
   }
 }
 
 function finishGrenadeThrow() {
   const cook = state.grenadeCook;
   state.grenadeCook = null;
+  // Leave the toss action running: the follow-through finishes on its own and
+  // locomotion resumes when the mixer fires 'finished'.
   if (cook && cook.action) cook.action.paused = false;
   state.grenadeReadyAt = performance.now() + GRENADE.cooldown;
   spawnGrenade();
