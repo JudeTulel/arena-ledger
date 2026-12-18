@@ -2,7 +2,7 @@
 // lighting, fog, colliders and spawn points.
 import * as THREE from 'three';
 import { WorldBuilder, makeRandom, terrainNoise } from './world.js?v=2';
-import { addProp } from './props.js?v=5';
+import { addProp } from './props.js?v=8';
 
 function wallAlongX(b, z, from, to, gapA, gapB, h, color, thickness = 0.7) {
   const segments = gapA === null ? [[from, to]] : [[from, gapA], [gapB, to]];
@@ -200,23 +200,23 @@ function buildJungle(scene, ctx = {}) {
       rand() > 0.5 ? 0x53452c : 0x24402a, { segments: 9, collide: false, shootable: false });
   }
 
-  // Dense conifer forest from the Boletus forest kit: real low-poly pines,
-  // cedars and larches. Trunk-only colliders let players slip under the boughs
-  // while the canopy still catches bullets.
+  // Tall, thinned conifer forest from the Boletus forest kit. Trees are scaled so
+  // the lowest boughs sit well above head height (characters walk under them);
+  // trunk-only colliders let players slip beneath while the crown catches bullets.
   const treeKinds = [
-    ['pine_tree', 0.24, 0.36, [0x2e5c3c, 0x356b44, 0x28503a, 0x3b7247]],
-    ['cedar_tree_03', 0.32, 0.46, [0x35643f, 0x3f7047, 0x2e5838, 0x477a4c]],
-    ['larch_tree', 0.27, 0.4, [0x74994a, 0x82a854, 0x688c41, 0x8bb05c]],
+    ['pine_tree', 0.4, 0.52, [0x2e5c3c, 0x356b44, 0x28503a, 0x3b7247]],
+    ['cedar_tree_03', 0.62, 0.78, [0x35643f, 0x3f7047, 0x2e5838, 0x477a4c]],
+    ['larch_tree', 0.5, 0.64, [0x74994a, 0x82a854, 0x688c41, 0x8bb05c]],
   ];
   const treeSpots = [];
   let planted = 0;
-  for (let tries = 0; tries < 620 && planted < 64; tries++) {
+  for (let tries = 0; tries < 620 && planted < 32; tries++) {
     const x = (rand() * 2 - 1) * 36;
     const z = (rand() * 2 - 1) * 36;
-    if (!clearOfSpawns(x, z, 8.5)) continue;                 // room for the third-person camera boom
-    if (Math.abs(x) < 16.5 && Math.abs(z) < 16.5) continue; // keep the ruin courtyard open
-    if (z > 18 && Math.abs(x) < 9) continue;                 // open the southern spawn lane
-    if (treeSpots.some(([px, pz]) => Math.hypot(px - x, pz - z) < 4.4)) continue;
+    if (!clearOfSpawns(x, z, 11.0)) continue;                // rear camera boom + canopy radius stay clear of spawns
+    if (Math.abs(x) < 16.2 && Math.abs(z) < 16.2) continue; // keep the ruin courtyard and its walls open
+    if (z > 17 && Math.abs(x) < 11) continue;               // open the southern spawn lane
+    if (treeSpots.some(([px, pz]) => Math.hypot(px - x, pz - z) < 8.2)) continue;
     const [kind, s0, s1, cols] = treeKinds[Math.floor(rand() * treeKinds.length)];
     addProp(b, kind, x, z, {
       scale: s0 + rand() * (s1 - s0), rotY: rand() * Math.PI * 2,
@@ -282,24 +282,24 @@ function buildJungle(scene, ctx = {}) {
       if (Math.abs(x) < 5 && Math.abs(z) < 5) continue;
       addProp(b, name, x, z, {
         scale: s0 + rand() * (s1 - s0), rotY: rand() * Math.PI * 2,
-        collide: false, shootable: false, fallback: [0.6, 0.6, 0.6],
+        collide: false, shootable: false, fallback: [0.5, 0.5, 0.5],
       });
       placed++;
     }
   };
-  scatter('fern', 110, 1.8, 3.2);
-  scatter('plantain', 56, 1.8, 3.0);
-  scatter('dandelion_02', 46, 2.0, 3.2);
-  scatter('boletus_edulis', 34, 1.6, 2.6);
+  scatter('fern', 80, 1.0, 1.7);
+  scatter('plantain', 40, 1.0, 1.6);
+  scatter('dandelion_02', 32, 1.2, 1.9);
+  scatter('boletus_edulis', 26, 1.3, 2.0);
 
   // Mossy stumps: solid little obstacles kept out of the courtyard and spawns.
-  for (let placed = 0, tries = 0; placed < 10 && tries < 180; tries++) {
+  for (let placed = 0, tries = 0; placed < 8 && tries < 180; tries++) {
     const x = (rand() * 2 - 1) * 35;
     const z = (rand() * 2 - 1) * 35;
     if (!clearOfSpawns(x, z, 5)) continue;
-    if (Math.abs(x) < 16.5 && Math.abs(z) < 16.5) continue;
+    if (Math.abs(x) < 16.2 && Math.abs(z) < 16.2) continue;
     if (treeSpots.some(([px, pz]) => Math.hypot(px - x, pz - z) < 2.6)) continue;
-    addProp(b, 'stump', x, z, { scale: 0.6 + rand() * 0.35, rotY: rand() * Math.PI * 2, fallback: [1.2, 1.2, 1.2] });
+    addProp(b, 'stump', x, z, { scale: 0.55 + rand() * 0.3, rotY: rand() * Math.PI * 2, fallback: [1.2, 1.2, 1.2] });
     placed++;
   }
 

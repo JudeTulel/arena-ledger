@@ -111,6 +111,133 @@ function kindFor(materialName) {
   return 'standard';
 }
 
+
+/** Small deterministic PRNG so every foliage card texture is identical run to run. */
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const canopyTextures = new Map();
+
+/**
+ * Paints a needle-bough silhouette on a transparent canvas. The alpha channel is
+ * what the material's alphaTest clips along, so leaf clusters show as cutout
+ * foliage around the solid LOD0 crown instead of a solid billboard sheet.
+ */
+function canopyTexture(name) {
+  if (canopyTextures.has(name)) return canopyTextures.get(name);
+  const W = 256, H = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const g = canvas.getContext('2d');
+  const rand = rng(name.length * 7919 + name.charCodeAt(0) * 131 + name.charCodeAt(name.length - 1));
+  const cx = W / 2;
+  // Layer boughs from the bottom of the canopy up to the apex. Each bough is a
+  // chain of small facets: dense in the middle, ragged at the tips, so the
+  // alpha test leaves gaps between needles.
+  const tiers = 30;
+  for (let tier = 0; tier < tiers; tier++) {
+    const t = tier / (tiers - 1);                    // 0 = canopy base, 1 = apex
+    const y = H - 10 - t * (H - 46);
+    const half = Math.pow(1 - t, 0.82) * (W * 0.47) + 4;
+    for (const side of [-1, 1]) {
+      const boughs = 3;
+      for (let b = 0; b < boughs; b++) {
+        const reach = half * (0.5 + 0.5 * rand());
+        const droop = 8 + 26 * rand();
+        const steps = 8;
+        for (let s = 0; s < steps; s++) {
+          const u = s / (steps - 1);
+          const x = cx + side * reach * u;
+          const yy = y + droop * u * u - 5 * Math.sin(u * 3);
+          const sz = (10.5 - 6.5 * u) * (0.6 + 0.55 * rand());
+          const sh = 205 + Math.floor(rand() * 50);
+          g.fillStyle = `rgba(${sh}, ${Math.min(255, sh + 18)}, ${sh - 8}, 1)`;
+          g.beginPath();
+          g.ellipse(x, yy, sz, sz * 0.52, (rand() - 0.5) * 1.3, 0, Math.PI * 2);
+          g.fill();
+        }
+      }
+    }
+    // central spine tuft
+    g.fillStyle = 'rgba(225, 245, 215, 1)';
+    g.beginPath();
+    g.ellipse(cx + (rand() - 0.5) * 8, y, 7 + 5 * (1 - t), 5, rand() * 1.5, 0, Math.PI * 2);
+    g.fill();
+  }
+  // pointed leader at the top
+  for (let i = 0; i < 9; i++) {
+    g.fillStyle = 'rgba(220, 242, 210, 1)';
+    g.beginPath();
+    g.ellipse(cx + (rand() - 0.5) * 10, 36 - i * 3 + rand() * 6, 5 - i * 0.35, 9 - i * 0.5, 0.1, 0, Math.PI * 2);
+    g.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
+  canopyTextures.set(name, tex);
+  return tex;
+}
+
+/** Removes tree crown triangles that sit below the walk-under clearance line. */
+function pruneLowCrown(root, frac) {
+  root.traverse((o) => {
+    if (!o.isMesh || !o.material || o.material.userData.kind !== 'atlas') return;
+    const g = o.geometry;
+    const pos = g.attributes.position;
+    g.computeBoundingBox();
+    const bb = g.boundingBox;
+    const h = Math.max(1e-4, bb.max.y - bb.min.y);
+    const idx = g.index;
+    const triCount = Math.floor((idx ? idx.count : pos.count) / 3);
+    const keep = [];
+    const at = (k) => (idx ? idx.getX(k) : k);
+    for (let t = 0; t < triCount; t++) {
+      const a = at(t * 3), b = at(t * 3 + 1), c = at(t * 3 + 2);
+      const top = Math.max(pos.getY(a), pos.getY(b), pos.getY(c));
+      if ((top - bb.min.y) / h >= frac) keep.push(a, b, c);
+    }
+    g.setIndex(keep);
+  });
+}
+
+/** Adds crossed, alpha-clipped needle cards over the crown for leafy silhouettes. */
+function addCanopyCards(root, name, style, frac) {
+  root.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(root);
+  const size = bb.getSize(new THREE.Vector3());
+  const baseY = bb.min.y + size.y * frac;
+  const cardH = (bb.max.y - baseY) * 1.01;
+  const cardW = size.x * 0.9;
+  const cx = (bb.min.x + bb.max.x) / 2;
+  const cz = (bb.min.z + bb.max.z) / 2;
+  const cy = baseY + cardH / 2;
+  const map = canopyTexture(name);
+  const cardMat = new THREE.MeshStandardMaterial({
+    map, color: style.atlas, roughness: 0.95, metalness: 0,
+    alphaTest: 0.42, side: THREE.DoubleSide, transparent: false, depthWrite: true,
+  });
+  cardMat.userData.kind = 'atlas';
+  const geo = new THREE.PlaneGeometry(cardW, cardH);
+  for (let i = 0; i < 2; i++) {
+    const card = new THREE.Mesh(geo, cardMat);
+    card.position.set(cx, cy, cz);
+    card.rotation.y = i * (Math.PI / 2) + 0.35;
+    card.userData.noShoot = true;
+    root.add(card);
+  }
+}
+
+// Walk-under canopy line per species: foliage below this fraction of the tree
+// height is pruned away so characters pass beneath the boughs.
+const CANOPY_BASE = { pine_tree: 0.34, cedar_tree_03: 0.36, larch_tree: 0.36 };
+
 /** Two-tone vertex paint for porcini: pale stem, ochre gills, terracotta cap. */
 function paintBoletus(root) {
   const stem = new THREE.Color(0xe8d8b4);
@@ -170,6 +297,10 @@ export function loadDesertProps() {
             obj.receiveShadow = false;
           });
           if (name === 'boletus_edulis') paintBoletus(root);
+          if (CANOPY_BASE[name]) {
+            pruneLowCrown(root, CANOPY_BASE[name]);
+            addCanopyCards(root, name, style, CANOPY_BASE[name]);
+          }
           // Ground the solid geometry: re-centre x/z and rest the base on y=0.
           root.updateMatrixWorld(true);
           const first = new THREE.Box3().setFromObject(root);
@@ -251,7 +382,7 @@ export function addProp(builder, name, x, z, opts = {}) {
     if (opts.platform) builder.platforms.push(box);
   }
   if (opts.shootable !== false) {
-    obj.traverse((child) => { if (child.isMesh) builder.shootables.push(child); });
+    obj.traverse((child) => { if (child.isMesh && !child.userData.noShoot) builder.shootables.push(child); });
   }
   return obj;
 }
