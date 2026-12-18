@@ -48,6 +48,30 @@ void main() {
  * Accumulates procedural geometry, AABB colliders, raycast targets and
  * per-frame animations into a single disposable group.
  */
+/** Axis-aligned envelope plus an exact rotated-rectangle footprint (OBB). */
+function orientedCollider(cx, cz, rotY, hx, hz, minY, height) {
+  const cos = Math.cos(rotY || 0);
+  const sin = Math.sin(rotY || 0);
+  const ex = Math.abs(cos) * hx + Math.abs(sin) * hz;
+  const ez = Math.abs(sin) * hx + Math.abs(cos) * hz;
+  const box = new THREE.Box3(
+    new THREE.Vector3(cx - ex, minY, cz - ez),
+    new THREE.Vector3(cx + ex, minY + height, cz + ez)
+  );
+  box.oriented = { cx, cz, hx, hz, cos, sin, angle: rotY || 0 };
+  return box;
+}
+
+/** Axis-aligned envelope plus a circular footprint (posts, barrels, cylinders). */
+function circularCollider(cx, cz, r, minY, height) {
+  const box = new THREE.Box3(
+    new THREE.Vector3(cx - r, minY, cz - r),
+    new THREE.Vector3(cx + r, minY + height, cz + r)
+  );
+  box.circle = { cx, cz, r };
+  return box;
+}
+
 export class WorldBuilder {
   constructor(scene, opts = {}) {
     this.scene = scene;
@@ -122,6 +146,16 @@ export class WorldBuilder {
     if (opts.rotX) mesh.rotation.x = opts.rotX;
     if (opts.rotZ) mesh.rotation.z = opts.rotZ;
     if (opts.platform) mesh.userData.platform = true;
+    if (opts.collide && opts.rotY && !opts.rotX && !opts.rotZ) {
+      // Yawed crate/cover: keep the true rotated rectangle instead of an
+      // axis-aligned box whose corners wall off neighbouring walkable space.
+      this.group.add(mesh);
+      if (opts.shootable !== false) this.shootables.push(mesh);
+      const box = orientedCollider(x, z, opts.rotY, w / 2, d / 2, y - h / 2, h);
+      this.colliders.push(box);
+      if (opts.platform) this.platforms.push(box);
+      return mesh;
+    }
     return this.add(mesh, !!opts.collide, opts.shootable !== false);
   }
 
@@ -135,6 +169,15 @@ export class WorldBuilder {
     if (opts.rotX) mesh.rotation.x = opts.rotX;
     if (opts.rotZ) mesh.rotation.z = opts.rotZ;
     if (opts.platform) mesh.userData.platform = true;
+    if (opts.collide && !opts.rotX && !opts.rotZ) {
+      this.group.add(mesh);
+      if (opts.shootable !== false) this.shootables.push(mesh);
+      const r = Math.max(rTop, rBottom) * (opts.colliderScale ?? 0.92);
+      const box = circularCollider(x, z, r, y - h / 2, h);
+      this.colliders.push(box);
+      if (opts.platform) this.platforms.push(box);
+      return mesh;
+    }
     return this.add(mesh, !!opts.collide, opts.shootable !== false);
   }
 
@@ -287,8 +330,7 @@ export class WorldBuilder {
     g.position.set(x, y + h / 2, z);
     g.rotation.y = rotY;
     this.group.add(g);
-    const box = new THREE.Box3().setFromObject(g);
-    this.colliders.push(box);
+    this.colliders.push(orientedCollider(x, z, rotY, w / 2, d / 2, y, h));
     this.shootables.push(body);
     return g;
   }
@@ -486,14 +528,45 @@ export class WorldBuilder {
     if (x - radius < b.minX || x + radius > b.maxX || z - radius < b.minZ || z + radius > b.maxZ) return true;
     const head = feet + height;
     for (const box of this.colliders) {
-      if (x + radius > box.min.x && x - radius < box.max.x &&
-          z + radius > box.min.z && z - radius < box.max.z &&
-          head > box.min.y && feet < box.max.y) {
-        // Anything whose top is within one step is climbable instead of solid.
-        if (box.max.y - feet <= STEP_UP) continue;
-        if (box.min.y - feet >= height) continue;
-        return true;
+      if (head <= box.min.y || feet >= box.max.y) continue;
+      if (box.circle) {
+        // Circular footprint (posts, barrels, columns): exact circle test.
+        const dx = x - box.circle.cx;
+        const dz = z - box.circle.cz;
+        const reach = box.circle.r + radius;
+        if (dx * dx + dz * dz > reach * reach) continue;
+      } else if (box.ellipse) {
+        // Natural boulders/mesas: elliptical footprint instead of a rectangle
+        // so the empty corners around a rock silhouette stay walkable.
+        const e = box.ellipse;
+        const dx = x - e.cx;
+        const dz = z - e.cz;
+        const lx = dx * e.cos - dz * e.sin;
+        const lz = dx * e.sin + dz * e.cos;
+        const rx = e.rx + radius;
+        const rz = e.rz + radius;
+        if ((lx * lx) / (rx * rx) + (lz * lz) / (rz * rz) > 1) continue;
+      } else if (box.oriented) {
+        // Rotated rectangle footprint: test the player circle in the box's
+        // local frame so corners of a yawed bus/wall do not act like walls.
+        const o = box.oriented;
+        const dx = x - o.cx;
+        const dz = z - o.cz;
+        const lx = dx * o.cos - dz * o.sin;
+        const lz = dx * o.sin + dz * o.cos;
+        const qx = Math.max(-o.hx, Math.min(o.hx, lx));
+        const qz = Math.max(-o.hz, Math.min(o.hz, lz));
+        const ex = lx - qx;
+        const ez = lz - qz;
+        if (ex * ex + ez * ez > radius * radius) continue;
+      } else if (!(x + radius > box.min.x && x - radius < box.max.x &&
+                   z + radius > box.min.z && z - radius < box.max.z)) {
+        continue;
       }
+      // Anything whose top is within one step is climbable instead of solid.
+      if (box.max.y - feet <= STEP_UP) continue;
+      if (box.min.y - feet >= height) continue;
+      return true;
     }
     return false;
   }

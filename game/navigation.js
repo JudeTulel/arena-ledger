@@ -47,7 +47,7 @@ export function findWalkablePath(world, start, goal, options = {}) {
 
   const step = Math.max(0.5, Number(options.step) || 1);
   const feet = Number.isFinite(options.feet) ? options.feet : (world.groundHeight || 0);
-  const radius = Number.isFinite(options.radius) ? options.radius : 0.45;
+  const radius = Number.isFinite(options.radius) ? options.radius : 0.32;
   const height = Number.isFinite(options.height) ? options.height : 1.8;
   const isOpen = (gx, gz) => !world.blocked(gx * step, gz * step, feet, radius, height);
 

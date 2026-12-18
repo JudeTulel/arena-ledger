@@ -33,6 +33,7 @@ export const FOREST_NAMES = [
 
 const templates = new Map();
 const sizes = new Map();
+const bounds = new Map(); // local Box3 of each template (centred x/z, base at y=0)
 let loadPromise = null;
 
 function styleFor(name) {
@@ -312,6 +313,7 @@ export function loadDesertProps() {
           const box = new THREE.Box3().setFromObject(root);
           templates.set(name, root);
           sizes.set(name, box.getSize(new THREE.Vector3()));
+          bounds.set(name, box.clone());
         } catch (err) {
           console.warn(`Arena Ledger: prop ${name} could not load.`, err);
         }
@@ -368,7 +370,11 @@ export function addProp(builder, name, x, z, opts = {}) {
   builder.group.add(obj);
   if (opts.collide !== false) {
     let box;
-    if (opts.collider === 'trunk') {
+    // Trees (desert dead trees and forest conifers) use a slim trunk collider so
+    // branches/canopies never wall off the path; everything else uses a rotated
+    // footprint (OBB) inset slightly inside its visual bounds.
+    const kind = opts.collider || (/tree/i.test(name) ? 'trunk' : 'footprint');
+    if (kind === 'trunk') {
       // Thin trunk collider so the canopy never blocks movement.
       const size = sizes.get(name) || new THREE.Vector3(2, 6, 2);
       const w = Math.min(1.6, Math.max(0.55, size.x * scale * 0.07));
@@ -376,7 +382,51 @@ export function addProp(builder, name, x, z, opts = {}) {
       box = new THREE.Box3(new THREE.Vector3(x - w, y, z - w), new THREE.Vector3(x + w, y + h, z + w));
     } else {
       obj.updateMatrixWorld(true);
-      box = new THREE.Box3().setFromObject(obj);
+      const full = new THREE.Box3().setFromObject(obj);
+      const local = bounds.get(name);
+      if (local) {
+        const theta = opts.rotY || 0;
+        const cos = Math.cos(theta);
+        const sin = Math.sin(theta);
+        const size = local.getSize(new THREE.Vector3());
+        const inset = opts.colliderInset ?? 0.86;
+        const hx = Math.max(0.08, size.x * scale * 0.5 * inset);
+        const hz = Math.max(0.08, size.z * scale * 0.5 * inset);
+        if (/barrel|cauldron|pot|urn/i.test(name)) {
+          // Round prop: circular footprint rather than a square around it.
+          const r = Math.max(0.1, Math.max(size.x, size.z) * scale * 0.5 * (opts.colliderInset ?? 0.9));
+          box = new THREE.Box3(
+            new THREE.Vector3(x - r, full.min.y, z - r),
+            new THREE.Vector3(x + r, full.max.y, z + r)
+          );
+          box.circle = { cx: x, cz: z, r };
+        } else if (/^env_terrain_rock|^env_rocks/.test(name)) {
+          // Irregular boulders/mesas: elliptical footprint inscribed in the
+          // model bounds, rotated with the prop; corners stay walkable.
+          const f = opts.colliderInset ?? 0.88;
+          const rx = Math.max(0.12, size.x * scale * 0.5 * f);
+          const rz = Math.max(0.12, size.z * scale * 0.5 * f);
+          const ex = Math.abs(cos) * rx + Math.abs(sin) * rz;
+          const ez = Math.abs(sin) * rx + Math.abs(cos) * rz;
+          box = new THREE.Box3(
+            new THREE.Vector3(x - ex, full.min.y, z - ez),
+            new THREE.Vector3(x + ex, full.max.y, z + ez)
+          );
+          box.ellipse = { cx: x, cz: z, rx, rz, cos, sin };
+        } else {
+          // Rotated rectangle footprint. Envelope (min/max) stays the projected
+          // AABB so minimap/other broad-phase readers keep working.
+          const ex = Math.abs(cos) * hx + Math.abs(sin) * hz;
+          const ez = Math.abs(sin) * hx + Math.abs(cos) * hz;
+          box = new THREE.Box3(
+            new THREE.Vector3(x - ex, full.min.y, z - ez),
+            new THREE.Vector3(x + ex, full.max.y, z + ez)
+          );
+          box.oriented = { cx: x, cz: z, hx, hz, cos, sin, angle: theta };
+        }
+      } else {
+        box = full;
+      }
     }
     builder.colliders.push(box);
     if (opts.platform) builder.platforms.push(box);

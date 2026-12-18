@@ -2,15 +2,15 @@
 // Optional global: window.ArenaNet (loaded via <script> tags).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { loadDesertProps } from './props.js?v=8';
+import { loadDesertProps } from './props.js?v=10';
 import { MTLLoader } from 'three/addons/loaders/MTLLoader.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
 import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
 import { createRewards } from './rewards.js?v=18';
 import { createReferee } from './referee.js?v=1';
-import { MAPS, getMap } from './maps.js?v=13';
-import { findWalkablePath } from './navigation.js';
+import { MAPS, getMap } from './maps.js?v=15';
+import { findWalkablePath } from './navigation.js?v=1';
 import {
   DEFAULT_MIN_PLAYERS, PUBLIC_QUEUE_SIZE, MAX_ROOM_PLAYERS, MIN_ROOM_PLAYERS, QUEUE_PROTOCOL,
   canStartMatch, countQueuePlayers, normalizeRoomCode, roomHostMap
@@ -1473,7 +1473,7 @@ function setBotDestination(bot, target) {
   bot.waypoint.copy(target);
   bot.path = findWalkablePath(state.world, bot.group.position, target, {
     feet: groundY,
-    radius: 0.45,
+    radius: 0.32,
     height: 1.8
   });
   bot.pathIndex = 0;
@@ -1661,10 +1661,35 @@ function buildMinimapLayer() {
     if (box.max.x <= b.minX || box.min.x >= b.maxX || box.max.z <= b.minZ || box.min.z >= b.maxZ) continue;
     const height = box.max.y - box.min.y;
     if (height < 0.25) continue;
-    const bw = Math.max(1.4, (box.max.x - box.min.x) * scale);
-    const bh = Math.max(1.4, (box.max.z - box.min.z) * scale);
     g.fillStyle = height > 2.2 ? 'rgba(142, 170, 190, .6)' : 'rgba(112, 138, 156, .42)';
-    g.fillRect(mx(box.min.x), my(box.min.z), bw, bh);
+    if (box.oriented) {
+      const o = box.oriented;
+      const bw = Math.max(1.4, o.hx * 2 * scale);
+      const bh = Math.max(1.4, o.hz * 2 * scale);
+      g.save();
+      g.translate(mx(o.cx), my(o.cz));
+      g.rotate(-(o.angle || 0));
+      g.fillRect(-bw / 2, -bh / 2, bw, bh);
+      g.restore();
+    } else if (box.ellipse) {
+      const e = box.ellipse;
+      g.save();
+      g.translate(mx(e.cx), my(e.cz));
+      g.rotate(-(e.angle || Math.atan2(e.sin, e.cos)));
+      g.beginPath();
+      g.ellipse(0, 0, Math.max(1.2, e.rx * scale), Math.max(1.2, e.rz * scale), 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    } else if (box.circle) {
+      const r = Math.max(0.7, box.circle.r * scale);
+      g.beginPath();
+      g.arc(mx(box.circle.cx), my(box.circle.cz), r, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      const bw = Math.max(1.4, (box.max.x - box.min.x) * scale);
+      const bh = Math.max(1.4, (box.max.z - box.min.z) * scale);
+      g.fillRect(mx(box.min.x), my(box.min.z), bw, bh);
+    }
   }
   g.restore();
   // compass N (world -Z is up on the canvas)
@@ -2890,7 +2915,7 @@ function updatePlayer(dt, now) {
 
   if (horizontalMove.lengthSq() > 0) {
     const feet = state.pos.y - state.eyeHeight;
-    const radius = state.crouching ? 0.38 : 0.45;
+    const radius = state.crouching ? 0.28 : 0.32; // slim player cylinder: fits 0.64 m gaps between cover
     const height = state.crouching ? CROUCH_COLLIDER_HEIGHT : 1.8;
     const nextX = state.pos.x + horizontalMove.x;
     const nextZ = state.pos.z + horizontalMove.z;
@@ -2997,14 +3022,14 @@ function updateBots(dt, now) {
       const step = Math.min(bot.speed * dt, routeDistance);
       const nx = pos.x + (dxw / routeDistance) * step;
       const nz = pos.z + (dzw / routeDistance) * step;
-      if (!state.world.blocked(nx, nz, groundY, 0.45, 1.8)) {
+      if (!state.world.blocked(nx, nz, groundY, 0.32, 1.8)) {
         pos.x = nx;
         pos.z = nz;
         moved = true;
       } else {
         const oldX = pos.x, oldZ = pos.z;
-        if (!state.world.blocked(nx, pos.z, groundY, 0.45, 1.8)) pos.x = nx;
-        if (!state.world.blocked(pos.x, nz, groundY, 0.45, 1.8)) pos.z = nz;
+        if (!state.world.blocked(nx, pos.z, groundY, 0.32, 1.8)) pos.x = nx;
+        if (!state.world.blocked(pos.x, nz, groundY, 0.32, 1.8)) pos.z = nz;
         moved = Math.hypot(pos.x - oldX, pos.z - oldZ) > 0.001;
       }
       bot.group.rotation.y = Math.atan2(-dxw, -dzw);

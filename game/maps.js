@@ -1,8 +1,8 @@
 // Three hand-procedured battlegrounds. Each map owns its palette, geometry,
 // lighting, fog, colliders and spawn points.
 import * as THREE from 'three';
-import { WorldBuilder, makeRandom, terrainNoise } from './world.js?v=2';
-import { addProp } from './props.js?v=8';
+import { WorldBuilder, makeRandom, terrainNoise } from './world.js?v=4';
+import { addProp } from './props.js?v=10';
 
 function wallAlongX(b, z, from, to, gapA, gapB, h, color, thickness = 0.7) {
   const segments = gapA === null ? [[from, to]] : [[from, gapA], [gapB, to]];
