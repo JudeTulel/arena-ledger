@@ -9,7 +9,7 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
 import { createRewards } from './rewards.js?v=18';
 import { createReferee } from './referee.js?v=1';
-import { MAPS, getMap } from './maps.js?v=12';
+import { MAPS, getMap } from './maps.js?v=13';
 import { findWalkablePath } from './navigation.js';
 import {
   DEFAULT_MIN_PLAYERS, PUBLIC_QUEUE_SIZE, MAX_ROOM_PLAYERS, MIN_ROOM_PLAYERS, QUEUE_PROTOCOL,
@@ -475,6 +475,11 @@ function renderMapCarousel() {
   lobbyBackground.style.setProperty('--arena-image', `url("${preview.src}")`);
   $('map-name').textContent = map.name;
   $('map-tag').textContent = map.tag;
+  const badge = $('map-badge');
+  if (badge) {
+    badge.textContent = map.badge || '';
+    badge.classList.toggle('hidden', !map.badge);
+  }
   $('map-summary').textContent = map.blurb;
   if (lobbyAccentLight) lobbyAccentLight.color.set(map.accent);
 }
@@ -1495,8 +1500,12 @@ function buildViewModel() {
   viewModel.userData.hipPose = { x: 0.29, y: -0.25, z: -0.56 };
   viewModel.userData.bounds = { min: bounds.min.toArray(), max: bounds.max.toArray(), bore: bore.toArray() };
   if (w.id === 'launcher') {
-    // The launcher has no top rail; keep its tube on the sight line.
-    viewModel.userData.adsPose = { x: -bore.x, y: -bore.y, z: -0.44 - bounds.max.z, rx: 0, ry: 0 };
+    // Shoulder-carried side view: the launcher sits to the right and below the
+    // sight line, angled in so the tube's flank shows and its muzzle converges
+    // on the reticle — much more natural than staring straight down the rear.
+    viewModel.userData.adsPose = {
+      x: 0.16, y: -0.235, z: -0.82, rx: 0.085, ry: 0.18
+    };
   } else {
     viewModel.userData.adsPose = { x: -bore.x, y: -bounds.max.y - 0.014, z: -0.46 - bounds.max.z, rx: 0, ry: 0 };
   }

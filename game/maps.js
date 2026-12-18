@@ -746,6 +746,16 @@ export const MAPS = [
     build: buildFoundry
   },
   {
+    id: 'graveyard',
+    name: 'BUS GRAVEYARD',
+    preview: './images/busGraveyard.png',
+    tag: 'WRECKS / OPEN',
+    badge: 'POPULAR NOW',
+    blurb: 'A stranded convoy ringed by mesas and cacti. Long lanes for rifles, tight bus cover for everything else.',
+    accent: '#e07a4f',
+    build: buildGraveyard
+  },
+  {
     id: 'jungle',
     name: 'VERDANT RUINS',
     preview: './images/VerdantRuins.png',
@@ -771,15 +781,6 @@ export const MAPS = [
     blurb: 'A sun-bleached sand fort: towered walls, bus wrecks and a flag deck in the courtyard. Four gates, plenty of cover.',
     accent: '#ffb45e',
     build: buildBastion
-  },
-  {
-    id: 'graveyard',
-    name: 'BUS GRAVEYARD',
-    preview: './images/busGraveyard.png',
-    tag: 'WRECKS / OPEN',
-    blurb: 'A stranded convoy ringed by mesas and cacti. Long lanes for rifles, tight bus cover for everything else.',
-    accent: '#e07a4f',
-    build: buildGraveyard
   }
 ];
 
