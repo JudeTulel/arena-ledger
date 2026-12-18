@@ -71,11 +71,10 @@ export const WEAPONS = [
     color: 0xc792ff, blurb: 'One shot, one takedown. Longest range.'
   },
   {
-    id: 'launcher', name: 'LAUNCHER', level: 3, damage: 92, rpm: 52, magazine: 3,
+    id: 'launcher', name: 'LAUNCHER', level: 3, damage: 92, rpm: 52, magazine: 1,
     spread: 0.006, range: 130, projectileSpeed: 74, pellets: 1, reload: 2.6, auto: false,
     splash: 5.5, visualLength: 1.08,
-    modelAsset: 'launcher.glb', modelYaw: Math.PI / 2, gripX: 0.24, gripY: 0.38, muzzleY: 0.71,
-    color: 0xff6f91, blurb: 'Explosive payload with splash damage.'
+    color: 0xff6f91, blurb: 'Single-tube rocket launcher: fires its conical warhead, then reloads.'
   }
 ];
 

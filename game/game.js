@@ -18,7 +18,7 @@ import {
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD,
   levelForXp, levelProgress, characterById, weaponById, cssColor, modelAssets
-} from './weapons.js?v=4';
+} from './weapons.js?v=5';
 import { applyTokenDelta, canAutoRespawn, TOKEN_LOSS_PER_DEATH, AUTO_RESPAWN_MINIMUM, tokensNeededToRespawn } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
@@ -551,8 +551,73 @@ function createProceduralWeapon(id) {
   return group;
 }
 
+// Rocket launcher: hand-built low-poly tube with a detachable conical warhead.
+// Forward is -Z; the warhead group (userData.warhead) is the front conical half
+// and is hidden when the launcher fires — the projectile launched is that half.
+function createLauncherAssembly() {
+  const assembly = new THREE.Group();
+  const metal = new THREE.MeshStandardMaterial({ color: 0x262d33, roughness: 0.55, metalness: 0.45 });
+  const steel = new THREE.MeshStandardMaterial({ color: 0x3d474e, roughness: 0.5, metalness: 0.4 });
+  const olive = new THREE.MeshStandardMaterial({ color: 0x6f7c53, roughness: 0.72, metalness: 0.12 });
+  const hazard = new THREE.MeshStandardMaterial({ color: 0xe2603c, roughness: 0.55, metalness: 0.1 });
+  const cream = new THREE.MeshStandardMaterial({ color: 0xe8dcc0, roughness: 0.8, metalness: 0.02 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0x56432f, roughness: 0.85, metalness: 0.02 });
+  const ty = 0.10; // tube axis height
+  const add = (parent, geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.rotation.set(rx, ry, rz);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    parent.add(m);
+    return m;
+  };
+  // rear exhaust bell, main tube, bands and front socket collar
+  add(assembly, new THREE.CylinderGeometry(0.108, 0.088, 0.18, 8), metal, 0, ty, 0.16, Math.PI / 2);
+  add(assembly, new THREE.CylinderGeometry(0.086, 0.086, 0.60, 8), metal, 0, ty, -0.21, Math.PI / 2);
+  add(assembly, new THREE.CylinderGeometry(0.091, 0.091, 0.035, 8), hazard, 0, ty, 0.05, Math.PI / 2);
+  add(assembly, new THREE.CylinderGeometry(0.092, 0.092, 0.035, 8), steel, 0, ty, -0.10, Math.PI / 2);
+  add(assembly, new THREE.CylinderGeometry(0.092, 0.092, 0.035, 8), steel, 0, ty, -0.36, Math.PI / 2);
+  add(assembly, new THREE.CylinderGeometry(0.096, 0.096, 0.12, 8), olive, 0, ty, -0.50, Math.PI / 2);
+  // grips and shoulder rest
+  add(assembly, new THREE.BoxGeometry(0.085, 0.19, 0.11), wood, 0, -0.03, -0.05, -0.18);
+  add(assembly, new THREE.BoxGeometry(0.065, 0.16, 0.085), wood, 0, 0.0, -0.36, 0.15);
+  add(assembly, new THREE.BoxGeometry(0.10, 0.045, 0.26), wood, 0, ty + 0.13, 0.06);
+  // side canister (olive) with a cream band
+  add(assembly, new THREE.CylinderGeometry(0.058, 0.058, 0.28, 8), olive, -0.155, 0.035, -0.10, Math.PI / 2);
+  add(assembly, new THREE.CylinderGeometry(0.061, 0.061, 0.025, 8), cream, -0.155, 0.035, 0.02, Math.PI / 2);
+  // top rail, rear aperture and front post
+  add(assembly, new THREE.BoxGeometry(0.055, 0.03, 0.28), steel, 0, 0.201, -0.24);
+  add(assembly, new THREE.BoxGeometry(0.012, 0.07, 0.02), metal, -0.032, 0.251, -0.30);
+  add(assembly, new THREE.BoxGeometry(0.012, 0.07, 0.02), metal, 0.032, 0.251, -0.30);
+  add(assembly, new THREE.BoxGeometry(0.076, 0.012, 0.02), metal, 0, 0.290, -0.30);
+  add(assembly, new THREE.BoxGeometry(0.012, 0.045, 0.014), steel, 0, 0.228, -0.47);
+
+  // Detachable front conical half: base, band, fins and hazard nose cone.
+  const warhead = new THREE.Group();
+  warhead.name = 'launcher-warhead';
+  add(warhead, new THREE.CylinderGeometry(0.082, 0.082, 0.10, 8), olive, 0, ty, -0.60, Math.PI / 2);
+  add(warhead, new THREE.CylinderGeometry(0.078, 0.078, 0.03, 8), cream, 0, ty, -0.665, Math.PI / 2);
+  add(warhead, new THREE.ConeGeometry(0.082, 0.26, 8), hazard, 0, ty, -0.795, -Math.PI / 2);
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2 + Math.PI / 4;
+    add(warhead, new THREE.BoxGeometry(0.075, 0.012, 0.10), cream,
+      Math.cos(a) * 0.10, ty + Math.sin(a) * 0.10, -0.585, 0, 0, a);
+  }
+  assembly.add(warhead);
+
+  const muzzlePoint = new THREE.Object3D();
+  muzzlePoint.name = 'weapon-muzzle';
+  muzzlePoint.position.set(0, ty, -0.93);
+  assembly.add(muzzlePoint);
+  assembly.userData.muzzlePoint = muzzlePoint;
+  assembly.userData.warhead = warhead;
+  return assembly;
+}
+
 function createWeaponAssembly(id) {
   const weapon = weaponById(id);
+  if (id === 'launcher') return createLauncherAssembly();
   const source = weapon.modelAsset && weaponModelCache.get(weapon.modelAsset);
   if (!source) return createProceduralWeapon(id);
   const assembly = new THREE.Group();
@@ -735,6 +800,7 @@ function attachAvatarWeapon(entity) {
   const assembly = createWeaponAssembly(entity.weaponId);
   entity.weaponMount.add(assembly);
   entity.weaponMuzzle = assembly.userData.muzzlePoint || null;
+  entity.weaponWarhead = assembly.userData.warhead || null;
   alignHeldWeapon(entity);
 }
 
@@ -1326,6 +1392,7 @@ function resetPlayer() {
   state.ammo = weaponById(state.weaponId).magazine;
   state.reloading = 0;
   state.nextFire = performance.now() + 200;
+  setLauncherWarhead(true);
   updateFollowCamera(0, true);
 }
 
@@ -1475,6 +1542,7 @@ function buildViewModel() {
   viewModel = new THREE.Group();
   const assembly = createWeaponAssembly(state.weaponId);
   viewModel.add(assembly);
+  viewModel.userData.warhead = assembly.userData.warhead || null;
   // Measure the model at the origin so ADS can line the top rail / bore axis
   // up with the view centre in view-space.
   viewModel.updateMatrixWorld(true);
@@ -1504,7 +1572,7 @@ function buildViewModel() {
     // sight line, angled in so the tube's flank shows and its muzzle converges
     // on the reticle — much more natural than staring straight down the rear.
     viewModel.userData.adsPose = {
-      x: 0.16, y: -0.235, z: -0.82, rx: 0.085, ry: 0.18
+      x: 0.16, y: -bore.y - 0.127, z: -0.58 - bounds.max.z, rx: 0.085, ry: 0.18
     };
   } else {
     viewModel.userData.adsPose = { x: -bore.x, y: -bounds.max.y - 0.014, z: -0.46 - bounds.max.z, rx: 0, ry: 0 };
@@ -1700,6 +1768,53 @@ function avatarMuzzleWorld(entity) {
   return entity ? entity.group.position.clone().setY(1.25) : camera.position.clone();
 }
 
+// Flying rocket: same conical warhead shape as the launcher's detachable front
+// half, with a glowing hazard nose and tail fins, pointing along its velocity.
+function buildRocketProjectile() {
+  const group = new THREE.Group();
+  const olive = new THREE.MeshStandardMaterial({ color: 0x8b9a67, roughness: 0.7, metalness: 0.15, emissive: 0x1c2412, emissiveIntensity: 0.7 });
+  const hazard = new THREE.MeshStandardMaterial({ color: 0xff7046, roughness: 0.5, metalness: 0.1, emissive: 0xc23a12, emissiveIntensity: 0.9 });
+  const cream = new THREE.MeshStandardMaterial({ color: 0xf0e2c4, roughness: 0.8, metalness: 0.05, emissive: 0x3a3020, emissiveIntensity: 0.4 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x262d33, roughness: 0.5, metalness: 0.5 });
+  const add = (geo, mat, z, rx = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.z = z;
+    m.rotation.x = rx;
+    group.add(m);
+    return m;
+  };
+  add(new THREE.CylinderGeometry(0.068, 0.068, 0.10, 8), olive, 0.02, Math.PI / 2);
+  add(new THREE.CylinderGeometry(0.074, 0.074, 0.03, 8), cream, 0.075, Math.PI / 2);
+  add(new THREE.ConeGeometry(0.07, 0.26, 8), hazard, -0.13, -Math.PI / 2);
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2 + Math.PI / 4;
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.012, 0.09), dark);
+    fin.position.set(Math.cos(a) * 0.085, Math.sin(a) * 0.085, 0.045);
+    fin.rotation.z = a;
+    group.add(fin);
+  }
+  return group;
+}
+
+// Shows/hides the launcher's front conical half on the first-person viewmodel
+// and the local avatar. Hidden on fire (it leaves as the projectile), restored
+// when a reload completes.
+function setLauncherWarhead(visible) {
+  if (weaponById(state.weaponId).id !== 'launcher') return;
+  if (viewModel && viewModel.userData.warhead) viewModel.userData.warhead.visible = visible;
+  const av = state.playerAvatar;
+  if (av && av.weaponWarhead) av.weaponWarhead.visible = visible;
+}
+
+// For bots/remotes armed with the launcher: pop the warhead off when they fire
+// and seat a fresh one after their reload delay.
+function popEntityWarhead(entity, weapon) {
+  if (!entity || !entity.weaponWarhead || weapon.id !== 'launcher') return;
+  const warhead = entity.weaponWarhead;
+  warhead.visible = false;
+  setTimeout(() => { if (warhead.parent) warhead.visible = true; }, (weapon.reload || 2.6) * 1000 + 250);
+}
+
 function muzzleWorld() {
   if (state.thirdPerson) return avatarMuzzleWorld(state.playerAvatar);
   camera.updateMatrixWorld();
@@ -1712,12 +1827,18 @@ function spawnProjectile(from, direction, weapon, options = {}) {
   const velocityDirection = direction.clone().normalize();
   const speed = options.speed || weapon.projectileSpeed || 110;
   const maxDistance = Math.max(0.1, options.range ?? weapon.range ?? 100);
-  const radius = options.visualOnly ? 0.03 : 0.045;
+  const radius = options.visualOnly ? 0.03 : (weapon.id === 'launcher' ? 0.06 : 0.045);
   const position = from.clone();
-  const mesh = new THREE.Mesh(
-    new THREE.SphereGeometry(radius, 8, 6),
-    new THREE.MeshBasicMaterial({ color: weapon.color, transparent: true, opacity: 0.96, depthWrite: false, toneMapped: false })
-  );
+  let mesh;
+  if (weapon.id === 'launcher') {
+    mesh = buildRocketProjectile();
+    mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, -1), velocityDirection);
+  } else {
+    mesh = new THREE.Mesh(
+      new THREE.SphereGeometry(radius, 8, 6),
+      new THREE.MeshBasicMaterial({ color: weapon.color, transparent: true, opacity: 0.96, depthWrite: false, toneMapped: false })
+    );
+  }
   mesh.position.copy(position);
   scene.add(mesh);
 
@@ -1751,8 +1872,11 @@ function updateProjectileTrail(projectile) {
 
 function disposeProjectile(projectile) {
   scene.remove(projectile.mesh, projectile.trail);
-  projectile.mesh.geometry.dispose();
-  projectile.mesh.material.dispose();
+  projectile.mesh.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.geometry.dispose();
+    for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) mat?.dispose?.();
+  });
   projectile.trail.geometry.dispose();
   projectile.trail.material.dispose();
 }
@@ -2361,6 +2485,7 @@ function attemptFire(now) {
     const projectileDirection = aimPoint.sub(from).normalize();
     spawnProjectile(from, projectileDirection, w, { owner: 'player', shooter: state.playerAvatar });
   }
+  if (w.id === 'launcher') setLauncherWarhead(false); // the conical half leaves as the projectile
   if (state.ammo === 0 && state.reserve > 0) startReload();
 }
 
@@ -2761,6 +2886,7 @@ function updatePlayer(dt, now) {
       const rounds = Math.min(w.magazine, state.reserve);
       state.ammo = rounds;
       state.reserve -= rounds;
+      if (w.id === 'launcher' && rounds > 0) setLauncherWarhead(true); // fresh rocket seated
       addFeed('MAGAZINE READY');
     }
   }
@@ -2860,6 +2986,7 @@ function updateBots(dt, now) {
           bot.ammo -= 1;
           playClip(bot, horizontalSpeed > 0.1 && bot.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
           playSound(weaponFireSound(weapon), bot, weapon.auto ? 0.48 : 0.65);
+          popEntityWarhead(bot, weapon);
           const from = avatarMuzzleWorld(bot);
           const baseDirection = targetPosition.clone().sub(from).normalize();
           const damage = Math.max(3, Math.round(weapon.damage * 0.25));
@@ -2973,6 +3100,11 @@ function syncRemotes(dt, now) {
       remote.nextTracer = now + 190;
       playClip(remote, remoteSpeed > 0.1 && remote.anim?.actions.shootwalk ? 'shootwalk' : 'shoot');
       const weapon = weaponById(remote.weaponId);
+      if (weapon.id === 'launcher' && !remote.warheadPopped) {
+        remote.warheadPopped = true;
+        popEntityWarhead(remote, weapon);
+        setTimeout(() => { remote.warheadPopped = false; }, (weapon.reload || 2.6) * 1000 + 250);
+      }
       const from = avatarMuzzleWorld(remote);
       const aimPitch = Array.isArray(s.rot) ? Number(s.rot[1]) || 0 : 0;
       const aimYaw = remote.group.rotation.y;
