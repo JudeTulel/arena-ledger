@@ -1489,43 +1489,16 @@ function buildViewModel() {
   viewModel.position.set(0.29, -0.25, -0.56);
   viewModel.visible = false;
   viewScene.add(viewModel);
-  // ADS sight picture: a reflex bracket is mounted on the top rail and the eye
-  // sits behind it at window height, looking down the length of the weapon
-  // through the window. The reticle dot floats in that window, above the body,
-  // instead of sitting on the middle of the gun. The launcher has no rail, so
-  // its tube stays on the sight line.
+  // ADS sight picture: no extra sight geometry — the gun itself is centred on
+  // the view axis with its top rail just under the reticle dot, so the barrel
+  // runs straight down the middle of the screen toward the dot.
   viewModel.userData.hipPose = { x: 0.29, y: -0.25, z: -0.56 };
   viewModel.userData.bounds = { min: bounds.min.toArray(), max: bounds.max.toArray(), bore: bore.toArray() };
   if (w.id === 'launcher') {
+    // The launcher has no top rail; keep its tube on the sight line.
     viewModel.userData.adsPose = { x: -bore.x, y: -bore.y, z: -0.44 - bounds.max.z, rx: 0, ry: 0 };
   } else {
-    const railTop = bounds.max.y;
-    const len = bounds.max.z - bounds.min.z;
-    const sightZ = bounds.max.z - Math.min(0.26, Math.max(0.14, len * 0.26));
-    // At ADS the gun body sits a touch right / lower than the sight line so the
-    // eye is clearly above the weapon and sees its top and flank receding to the
-    // target; the window stays centred on the dot.
-    const bodyRight = 0.03;
-    const bodyDrop = 0.018;
-    const sightX = -bodyRight;
-    const sightY = railTop + 0.056 + bodyDrop;
-    const metal = new THREE.MeshStandardMaterial({ color: 0x1d2428, roughness: 0.55, metalness: 0.4 });
-    const sight = new THREE.Group();
-    const riser = new THREE.Mesh(new THREE.BoxGeometry(0.032, bodyDrop + 0.014, 0.05), metal);
-    riser.position.set(sightX, railTop + (bodyDrop + 0.014) / 2, sightZ);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.016, 0.11), metal);
-    base.position.set(sightX, railTop + 0.008 + bodyDrop, sightZ);
-    const postL = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.088, 0.016), metal);
-    postL.position.set(sightX - 0.038, railTop + 0.056 + bodyDrop, sightZ);
-    const postR = postL.clone();
-    postR.position.x = sightX + 0.038;
-    const hood = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.012, 0.016), metal);
-    hood.position.set(sightX, railTop + 0.104 + bodyDrop, sightZ);
-    const emitter = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.012, 0.03), metal);
-    emitter.position.set(sightX, railTop + 0.022 + bodyDrop, sightZ);
-    sight.add(riser, base, postL, postR, hood, emitter);
-    viewModel.add(sight);
-    viewModel.userData.adsPose = { x: bodyRight, y: -sightY, z: -0.40 - bounds.max.z, rx: 0, ry: 0 };
+    viewModel.userData.adsPose = { x: -bore.x, y: -bounds.max.y - 0.014, z: -0.46 - bounds.max.z, rx: 0, ry: 0 };
   }
 }
 
