@@ -87,6 +87,10 @@ export class WorldBuilder {
     this.botSpawns = opts.botSpawns || [];
     this.bounds = opts.bounds || { minX: -30, maxX: 30, minZ: -30, maxZ: 30 };
     this.groundHeight = Number.isFinite(opts.groundHeight) ? opts.groundHeight : 0;
+    // Optional sea: movement is allowed while the water is at most knee deep
+    // (maxWadeDepth below waterLevel), then blocked instead of an early wall.
+    this.waterLevel = Number.isFinite(opts.waterLevel) ? opts.waterLevel : null;
+    this.maxWadeDepth = Number.isFinite(opts.maxWadeDepth) ? opts.maxWadeDepth : 0.45;
     this.heightFn = opts.heightFn || null;
 
     scene.background = new THREE.Color(opts.sky ?? 0x0b1018);
@@ -526,6 +530,11 @@ export class WorldBuilder {
   blocked(x, z, feet, radius = 0.45, height = 1.75) {
     const b = this.bounds;
     if (x - radius < b.minX || x + radius > b.maxX || z - radius < b.minZ || z + radius > b.maxZ) return true;
+    if (this.waterLevel !== null && this.heightFn) {
+      // Wade into the shallows until the water passes knee height, then stop.
+      const seaFloor = this.heightFn(x, z);
+      if (this.waterLevel - seaFloor > this.maxWadeDepth) return true;
+    }
     const head = feet + height;
     for (const box of this.colliders) {
       if (head <= box.min.y || feet >= box.max.y) continue;

@@ -1,7 +1,7 @@
 // Three hand-procedured battlegrounds. Each map owns its palette, geometry,
 // lighting, fog, colliders and spawn points.
 import * as THREE from 'three';
-import { WorldBuilder, makeRandom, terrainNoise } from './world.js?v=4';
+import { WorldBuilder, makeRandom, terrainNoise } from './world.js?v=5';
 import { addProp } from './props.js?v=10';
 
 function wallAlongX(b, z, from, to, gapA, gapB, h, color, thickness = 0.7) {
@@ -333,7 +333,11 @@ function buildAtoll(scene, ctx = {}) {
     sunColor: 0xfff1c9,
     sunIntensity: 1.25,
     sunPos: [30, 44, 20],
-    bounds: { minX: -33, maxX: 33, minZ: -33, maxZ: 33 },
+    // Bounds sit far out in deep water; the real limit is the wading depth
+    // (knee-high surf) enforced by WorldBuilder.blocked, not an early wall.
+    bounds: { minX: -46, maxX: 46, minZ: -46, maxZ: 46 },
+    waterLevel: -0.55,
+    maxWadeDepth: 0.45,
     playerSpawns: [new THREE.Vector3(0, 0, 19), new THREE.Vector3(5, 0, 21)],
     botSpawns: [
       new THREE.Vector3(-17, 0, -12), new THREE.Vector3(15, 0, -15),
@@ -362,20 +366,36 @@ function buildAtoll(scene, ctx = {}) {
     attr.needsUpdate = true;
   });
 
-  // Sand shelf, then dune terrain that is flat near the centre.
-  b.cylinder(0, -0.34, 0, 31, 33.5, 0.66, 0xd8b87b, { segments: 48, collide: true, shootable: false });
-  const dunes = (x, z) => {
+  // Dunes in the middle, then a continuous beach sloping under the sea:
+  // waterline at r ~33, knee-deep surf up to r ~35.4, deeper water (blocked)
+  // beyond that. The terrain mesh runs well past the swim line so the map
+  // edge is never visible above the surface.
+  const ground = (x, z) => {
     const r = Math.hypot(x, z);
     const edge = Math.min(1, Math.max(0, (r - 12) / 12));
-    const rim = Math.min(1, Math.max(0, (34 - r) / 5));
-    return terrainNoise(x * 0.9, z * 0.9, 11.3) * 0.7 * edge * rim;
+    const rim = Math.min(1, Math.max(0, (31 - r) / 7));
+    let y = 0.02 + terrainNoise(x * 0.9, z * 0.9, 11.3) * 0.7 * edge * rim;
+    if (r > 30) y -= (r - 30) * 0.19;
+    return y;
   };
-  b.setTerrain(dunes);
-  b.terrain(72, 72, 80, dunes, 0xc9a86c, 0xf0d69a, { y: 0.02, shootable: false });
+  b.setTerrain(ground);
+  b.terrain(108, 108, 108, ground, 0xc9a86c, 0xf0d69a, { shootable: false });
+
+  // Shoreline foam ring at the waterline, pulsing gently.
+  const foamMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide });
+  const foam = new THREE.Mesh(new THREE.RingGeometry(32.6, 33.5, 72), foamMat);
+  foam.rotation.x = -Math.PI / 2;
+  foam.position.y = -0.5;
+  b.group.add(foam);
+  b.animate((dt, time) => {
+    const k = 0.5 + 0.5 * Math.sin(time * 0.9);
+    foam.scale.setScalar(0.982 + k * 0.036);
+    foamMat.opacity = 0.14 + k * 0.22;
+  });
 
   // Palms: leaning segmented trunks with broad fronds.
   function palm(x, z, scale = 1) {
-    const base = dunes(x, z);
+    const base = ground(x, z);
     const lean = (rand() - 0.5) * 0.55;
     const leanZ = (rand() - 0.5) * 0.55;
     const segments = 5;
@@ -425,7 +445,8 @@ function buildAtoll(scene, ctx = {}) {
     const x = Math.cos(a) * d;
     const z = Math.sin(a) * d;
     if (!clearOfSpawns(x, z, 3)) continue;
-    b.rock(x, dunes(x, z) + 0.35, z, 0.6 + rand() * 1.1, rand() > 0.5 ? 0x938d7e : 0xa8a08c,
+    if (Math.hypot(x, z) > 29) continue; // keep boulders on dry sand
+    b.rock(x, ground(x, z) + 0.35, z, 0.6 + rand() * 1.1, rand() > 0.5 ? 0x938d7e : 0xa8a08c,
       { collide: true, rotY: rand() * 6, sy: 0.7 });
   }
   crateStack(b, -10, -14, 2, 1.4, 0x9a7950);

@@ -9,7 +9,7 @@ import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { Vfx } from './fx.js?v=3';
 import { createRewards } from './rewards.js?v=18';
 import { createReferee } from './referee.js?v=1';
-import { MAPS, getMap } from './maps.js?v=15';
+import { MAPS, getMap } from './maps.js?v=16';
 import { findWalkablePath } from './navigation.js?v=1';
 import {
   DEFAULT_MIN_PLAYERS, PUBLIC_QUEUE_SIZE, MAX_ROOM_PLAYERS, MIN_ROOM_PLAYERS, QUEUE_PROTOCOL,
@@ -18,7 +18,7 @@ import {
 import {
   CHARACTERS, WEAPONS, MASTERY_XP, XP_PER_KILL, KILL_REWARD,
   levelForXp, levelProgress, characterById, weaponById, cssColor, modelAssets
-} from './weapons.js?v=7';
+} from './weapons.js?v=8';
 import { applyTokenDelta, canAutoRespawn, TOKEN_LOSS_PER_DEATH, AUTO_RESPAWN_MINIMUM, tokensNeededToRespawn } from './progression.js';
 
 const $ = (id) => document.getElementById(id);
@@ -58,6 +58,29 @@ function loadDemoTokens() {
 }
 function saveDemoTokens() {
   try { localStorage.setItem(TOKEN_STORAGE_KEY, state.tokens.toFixed(1)); } catch (err) { /* local persistence is optional */ }
+}
+
+// Called when a match finishes / returns to the lobby. Persists the match's
+// demo-token balance, re-reads what localStorage actually holds so the HUD and
+// lobby show the stored value, and refills the selected weapon's ammo so the
+// next match never starts with a stale magazine from the last one.
+function refreshMatchProgress() {
+  saveDemoTokens();
+  try {
+    const raw = localStorage.getItem(TOKEN_STORAGE_KEY);
+    const saved = raw === null ? NaN : Number(raw);
+    if (Number.isFinite(saved)) state.tokens = Math.round(saved * 10) / 10;
+  } catch (err) { /* storage can be unavailable */ }
+  const hudTokens = $('hud-tokens');
+  if (hudTokens) hudTokens.textContent = state.tokens.toFixed(1);
+  const w = weaponById(state.weaponId);
+  state.ammo = w.magazine;
+  state.reserve = startingReserve(state.weaponId);
+  state.reloading = 0;
+  state.stepDistance = 0;
+  state.wadeSfxTimer = 0;
+  state.nextMedkitAt = 0;
+  renderWeaponCards();
 }
 
 /* ------------------------------- renderer -------------------------------- */
@@ -127,7 +150,11 @@ const state = {
   combo: 0,
   pickups: [],
   nextPickupAt: 0,
+  nextMedkitAt: 0,
   pickupHint: '',
+  stepDistance: 0,
+  wadeSfxTimer: 0,
+  lastImpactSfxAt: 0,
   reloading: 0,
   nextFire: 0,
   shotSeq: 0,
@@ -225,7 +252,28 @@ const SOUND_FILES = {
   explosion: 'explosion.mp3',
   rpgShoot: 'rpgShoot.mp3',
   sniper: 'sniper.mp3',
-  smg: 'smg.mp3'
+  smg: 'smg.mp3',
+  footstep1: 'footstep1.mp3',
+  footstep2: 'footstep2.mp3',
+  footstep3: 'footstep3.mp3',
+  footstep4: 'footstep4.mp3',
+  jump: 'jump.mp3',
+  land: 'land.mp3',
+  dryFire: 'dryFire.mp3',
+  reloadEnd: 'reloadEnd.mp3',
+  dash: 'dash.mp3',
+  slide: 'slide.mp3',
+  splash: 'splash.mp3',
+  hitmarker: 'hitmarker.mp3',
+  killConfirm: 'killConfirm.mp3',
+  pickup: 'pickup.mp3',
+  heal: 'heal.mp3',
+  uiClick: 'uiClick.mp3',
+  roundStart: 'roundStart.mp3',
+  roundEnd: 'roundEnd.mp3',
+  impact: 'impact.mp3',
+  ambOcean: 'amb_ocean.mp3',
+  ambWind: 'amb_wind.mp3'
 };
 
 // Fire sound per weapon. Auto weapons loop their clip while the trigger is
@@ -399,6 +447,68 @@ function playSoundAt(name, point, volume = 0.9) {
   return sound;
 }
 
+// Non-positional UI/feedback sound (hit markers, pickups, round stingers).
+// Short-lived, so we make one, play it, and disconnect it when it ends.
+function playUiSound(name, volume = 0.6) {
+  const buffer = audioBuffers.get(name);
+  if (!buffer) return null;
+  unlockGameAudio();
+  try {
+    const sound = new THREE.Audio(audioListener);
+    sound.setBuffer(buffer);
+    sound.setVolume(volume);
+    audioListener.add(sound);
+    sound.onEnded(() => {
+      if (sound.parent) sound.parent.remove(sound);
+      try { sound.disconnect(); } catch (err) { /* already disconnected */ }
+    });
+    sound.play();
+    return sound;
+  } catch (err) {
+    return null;
+  }
+}
+
+function randomFootstep() {
+  return 'footstep' + (1 + Math.floor(Math.random() * 4));
+}
+
+let ambiencePlayer = null;
+let ambienceName = '';
+function stopAmbience() {
+  if (ambiencePlayer && ambiencePlayer.isPlaying) {
+    try { ambiencePlayer.stop(); } catch (err) { /* already stopped */ }
+  }
+  if (ambiencePlayer && ambiencePlayer.parent) ambiencePlayer.parent.remove(ambiencePlayer);
+  ambiencePlayer = null;
+  ambienceName = '';
+}
+
+// Looping background bed per map: surf on the atoll, soft wind on the open
+// desert/forest arenas, quiet on the indoor Foundry.
+function startAmbience(mapId) {
+  const name = mapId === 'atoll' ? 'ambOcean' : (mapId === 'foundry' ? '' : 'ambWind');
+  if (ambiencePlayer && ambienceName === name) return;
+  stopAmbience();
+  if (!name) return;
+  const buffer = audioBuffers.get(name);
+  if (!buffer) return;
+  const context = audioListener.context;
+  const begin = () => {
+    if (!audioBuffers.has(name)) return;
+    if (ambiencePlayer && ambienceName === name) return;
+    ambiencePlayer = new THREE.Audio(audioListener);
+    ambiencePlayer.setBuffer(buffer);
+    ambiencePlayer.setLoop(true);
+    ambiencePlayer.setVolume(name === 'ambOcean' ? 0.26 : 0.16);
+    audioListener.add(ambiencePlayer);
+    ambienceName = name;
+    try { ambiencePlayer.play(); } catch (err) { /* resumed on first gesture */ }
+  };
+  if (context.state === 'suspended') context.resume().then(begin).catch(() => {});
+  else begin();
+}
+
 function startPlayerFireSound(weapon) {
   const name = weaponFireSound(weapon);
   if (playerFireSound?.isPlaying) return;
@@ -510,12 +620,12 @@ function cycleOperator(direction) {
 }
 
 function renderWeaponCards() {
-  $('unlock-hint').textContent = `LEVEL ${state.level}`;
+  $('unlock-hint').textContent = 'ALL WEAPONS UNLOCKED';
   renderQuickPicks('weapon-picks', WEAPONS.map((weapon) => ({
     id: weapon.id,
     name: weapon.name,
-    detail: weapon.level > state.level ? `LEVEL ${weapon.level}` : (weapon.auto ? 'AUTO' : 'SEMI'),
-    locked: weapon.level > state.level
+    detail: weapon.auto ? 'AUTO' : 'SEMI',
+    locked: false
   })), state.weaponId, selectWeapon);
   const weapon = weaponById(state.weaponId);
   $('selected-weapon').textContent = weapon.name;
@@ -1350,6 +1460,7 @@ function spawnCandidates() {
     for (let x = b.minX + 4; x <= b.maxX - 4; x += step) {
       for (let z = b.minZ + 4; z <= b.maxZ - 4; z += step) {
         const y = world.floorAt(x, z, -Infinity);
+        if (world.waterLevel != null && world.waterLevel - y > 0.08) continue; // keep spawns on dry land
         if (world.blocked(x, z, y + 0.05, 1.0, 1.8)) continue;
         // Keep a stride of clearance so nobody spawns wedged against a wall.
         if (world.blocked(x + 1.2, z, y + 0.05, 1.0, 1.8) || world.blocked(x - 1.2, z, y + 0.05, 1.0, 1.8) ||
@@ -1712,10 +1823,20 @@ function drawMinimap() {
   ctx.clearRect(0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
   ctx.drawImage(minimapLayer, 0, 0, MINIMAP_SIZE, MINIMAP_SIZE);
   for (const pickup of state.pickups) {
-    ctx.fillStyle = 'rgba(255, 209, 102, .92)';
-    ctx.beginPath();
-    ctx.arc(mx(pickup.pos.x), my(pickup.pos.z), 2.1, 0, Math.PI * 2);
-    ctx.fill();
+    if (pickup.kind === 'medkit') {
+      ctx.fillStyle = 'rgba(94, 255, 150, .95)';
+      ctx.beginPath();
+      ctx.arc(mx(pickup.pos.x), my(pickup.pos.z), 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(20, 40, 26, .95)';
+      ctx.fillRect(mx(pickup.pos.x) - 1.5, my(pickup.pos.z) - 0.45, 3, 0.9);
+      ctx.fillRect(mx(pickup.pos.x) - 0.45, my(pickup.pos.z) - 1.5, 0.9, 3);
+    } else {
+      ctx.fillStyle = 'rgba(255, 209, 102, .92)';
+      ctx.beginPath();
+      ctx.arc(mx(pickup.pos.x), my(pickup.pos.z), 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
   const marks = [];
   for (const bot of state.bots) if (!bot.dead) marks.push(bot.group.position);
@@ -1751,7 +1872,7 @@ function drawMinimap() {
 
 function selectWeapon(id) {
   const w = weaponById(id);
-  if (w.level > state.level || state.dead) return;
+  if (state.dead) return; // every weapon is available from the start
   // Mid-match weapons come from pickups on the ground now, not a loadout key.
   if (state.started) return;
   stopPlayerFireSound();
@@ -2024,6 +2145,13 @@ function updateProjectiles(dt) {
           if (projectile.weapon.splash) explode(collision.point, projectile.weapon, entity);
         } else {
           spawnImpact(collision.point, projectile.weapon.color);
+          if (!projectile.weapon.splash) {
+            const nowMs = performance.now();
+            if (nowMs - state.lastImpactSfxAt > 45) {
+              state.lastImpactSfxAt = nowMs;
+              playSoundAt('impact', collision.point, 0.38);
+            }
+          }
           if (projectile.weapon.splash) explode(collision.point, projectile.weapon);
         }
       }
@@ -2098,6 +2226,7 @@ function explode(point, weapon, excludedEntity = null) {
 
 function applyHit(ent, damage, weapon, point) {
   state.hitMarker = 1;
+  playUiSound('hitmarker', 0.46);
   spawnImpact(point || ent.group.position.clone().setY(1.2), weapon.color);
   if (ent.kind === 'remote' && state.netReady) {
     const net = window.ArenaNet;
@@ -2425,13 +2554,17 @@ function detonateGrenade(g, index) {
 // Loadout key switching is gone: instead specific weapons appear at random
 // points as the match goes on and you pick one up by walking over it, provided
 // your level (built from kill combos) meets the weapon's requirement.
-const PICKUP = { interval: 15000, maxOnGround: 3, radius: 1.7, height: 0.95, firstDelay: 4000 };
+const PICKUP = {
+  interval: 15000, maxOnGround: 3, radius: 1.7, height: 0.95, firstDelay: 4000,
+  medkitInterval: 12000, maxMedkits: 2, medRadius: 1.6, medHeal: 35, medHeight: 0.78,
+};
 
 function clearPickups() {
   for (const p of state.pickups) scene.remove(p.group);
   state.pickups.length = 0;
   state.pickupHint = '';
   state.nextPickupAt = 0;
+  state.nextMedkitAt = 0;
 }
 
 function spawnWeaponPickup(now) {
@@ -2472,12 +2605,79 @@ function spawnWeaponPickup(now) {
   scene.add(group);
 
   const pickup = {
+    kind: 'weapon',
     weaponId: weapon.id,
     group,
     pos: new THREE.Vector3(spot.x, floor, spot.z),
     baseY: floor + PICKUP.height,
     phase: Math.random() * Math.PI * 2,
     spawnedAt: now,
+  };
+  state.pickups.push(pickup);
+  return pickup;
+}
+
+// First-aid drop: a white/green case with red crosses, a green ground ring and
+// a soft vertical beam so it reads from across the arena. Walking over it when
+// hurt restores PICKUP.medHeal health.
+function spawnMedkit(now, at = null) {
+  if (!state.world) return null;
+  const medkits = state.pickups.filter((p) => p.kind === 'medkit');
+  if (!at && medkits.length >= PICKUP.maxMedkits) return null;
+  if (at && medkits.length >= PICKUP.maxMedkits + 2) return null; // cap kill drops too
+  let spot;
+  let floor;
+  if (at) {
+    floor = state.world.floorAt(at.x, at.z, -Infinity);
+    if (state.world.blocked(at.x, at.z, floor, 0.4, 1.8)) return null;
+    if (state.world.waterLevel != null && state.world.waterLevel - floor > 0.12) return null; // not in the surf
+    spot = new THREE.Vector3(at.x, floor, at.z);
+  } else {
+    const occupied = state.pickups.map((p) => p.pos);
+    if (state.started) occupied.push(new THREE.Vector3(state.pos.x, 0, state.pos.z));
+    for (const bot of state.bots) if (!bot.dead) occupied.push(bot.group.position);
+    for (const remote of state.remotes.values()) if (!remote.dead) occupied.push(remote.group.position);
+    spot = pickSpawnSpot(occupied, 5);
+    floor = state.world.floorAt(spot.x, spot.z, -Infinity);
+  }
+  const group = new THREE.Group();
+  const white = new THREE.MeshStandardMaterial({ color: 0xf4f6f2, roughness: 0.45, metalness: 0.08 });
+  const red = new THREE.MeshStandardMaterial({ color: 0xd93a4c, roughness: 0.5, metalness: 0.05, emissive: 0x5a0c14, emissiveIntensity: 0.5 });
+  const green = new THREE.MeshStandardMaterial({ color: 0x3fbf6e, roughness: 0.6, metalness: 0.05 });
+  const caseMesh = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.42, 0.48), white);
+  group.add(caseMesh);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.07, 0.5), green);
+  lid.position.y = 0.225; group.add(lid);
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.05, 0.07), green);
+  handle.position.y = 0.285; group.add(handle);
+  for (const z of [0.243, -0.243]) {
+    const barH = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.09, 0.02), red);
+    barH.position.set(0, 0, z); group.add(barH);
+    const barV = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.3, 0.02), red);
+    barV.position.set(0, 0, z); group.add(barV);
+  }
+  const topA = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.02, 0.09), red);
+  topA.position.set(0, 0.265, 0); group.add(topA);
+  const topB = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.02, 0.3), red);
+  topB.position.set(0, 0.265, 0); group.add(topB);
+  const ring = new THREE.Mesh(
+    new THREE.TorusGeometry(0.6, 0.035, 8, 30),
+    new THREE.MeshBasicMaterial({ color: 0x4be08a, toneMapped: false, transparent: true, opacity: 0.9 })
+  );
+  ring.rotation.x = Math.PI / 2; ring.position.y = -0.72; group.add(ring);
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.03, 0.03, 2.4, 6),
+    new THREE.MeshBasicMaterial({ color: 0x4be08a, toneMapped: false, transparent: true, opacity: 0.22, depthWrite: false })
+  );
+  beam.position.y = 0.25; group.add(beam);
+  const baseY = floor + PICKUP.medHeight;
+  group.position.set(spot.x, baseY, spot.z);
+  group.rotation.y = 0.3;
+  scene.add(group);
+  const pickup = {
+    kind: 'medkit', group,
+    pos: new THREE.Vector3(spot.x, floor, spot.z),
+    baseY, phase: Math.random() * Math.PI * 2, spawnedAt: now,
   };
   state.pickups.push(pickup);
   return pickup;
@@ -2496,6 +2696,7 @@ function equipPickedWeapon(w) {
     attachAvatarWeapon(state.playerAvatar);
   }
   renderWeaponCards();
+  playUiSound('pickup', 0.55);
   if (state.started) {
     buildViewModel();
     addFeed(`PICKED UP ${w.name}`, 'gold');
@@ -2509,19 +2710,34 @@ function updatePickups(dt, now) {
     spawnWeaponPickup(now);
     state.nextPickupAt = now + PICKUP.interval;
   }
+  if (!state.nextMedkitAt) state.nextMedkitAt = now + 5000;
+  if (now >= state.nextMedkitAt) {
+    spawnMedkit(now);
+    state.nextMedkitAt = now + PICKUP.medkitInterval;
+  }
   let hint = '';
   for (let i = state.pickups.length - 1; i >= 0; i--) {
     const p = state.pickups[i];
     p.group.rotation.y += dt * 1.3;
     p.group.position.y = p.baseY + Math.sin(now / 420 + p.phase) * 0.09;
     if (state.dead) continue;
-    const w = weaponById(p.weaponId);
     const d = Math.hypot(state.pos.x - p.pos.x, state.pos.z - p.pos.z);
-    if (d > PICKUP.radius) continue;
-    if (w.level > state.level) {
-      if (!hint) hint = `${w.name} · LEVEL ${w.level} REQUIRED`;
+    if (p.kind === 'medkit') {
+      if (d > PICKUP.medRadius) continue;
+      if (state.hp >= state.maxHp) {
+        if (!hint) hint = 'FIRST AID · HEALTH FULL';
+        continue;
+      }
+      const healed = Math.min(PICKUP.medHeal, state.maxHp - state.hp);
+      state.hp = Math.min(state.maxHp, state.hp + PICKUP.medHeal);
+      addFeed(`FIRST AID +${Math.round(healed)} HP`, 'gold');
+      playUiSound('heal', 0.62);
+      scene.remove(p.group);
+      state.pickups.splice(i, 1);
       continue;
     }
+    const w = weaponById(p.weaponId);
+    if (d > PICKUP.radius) continue;
     equipPickedWeapon(w);
     scene.remove(p.group);
     state.pickups.splice(i, 1);
@@ -2532,7 +2748,11 @@ function updatePickups(dt, now) {
 function attemptFire(now) {
   if (!state.started || !state.world || state.dead || state.reloading > 0 || now < state.nextFire) return;
   const w = weaponById(state.weaponId);
-  if (state.ammo <= 0) { if (state.reserve > 0) startReload(); return; }
+  if (state.ammo <= 0) {
+    if (state.reserve > 0) startReload();
+    else playSound('dryFire', state.playerAvatar, 0.5);
+    return;
+  }
 
   state.ammo--;
   state.nextFire = now + 60000 / w.rpm;
@@ -2671,6 +2891,11 @@ function registerKill(ent, weapon) {
   state.tokens = applyTokenDelta(state.tokens, KILL_REWARD);
   saveDemoTokens();
   showRewardToast('+' + KILL_REWARD.toFixed(1));
+  playUiSound('killConfirm', 0.55);
+  // First-aid drops: a downed enemy sometimes leaves a medkit where it fell.
+  if (state.world && ent.group && Math.random() < 0.32) {
+    spawnMedkit(performance.now(), { x: ent.group.position.x, z: ent.group.position.z });
+  }
 }
 
 function updateRespawnActions() {
@@ -2746,6 +2971,8 @@ function completeRespawn() {
 function endMatch(now = performance.now()) {
   if (!state.started || state.roundEnded) return;
   stopMatchMusic();
+  stopAmbience();
+  playUiSound('roundEnd', 0.55);
   cancelGrenadeCook();
   clearPickups();
   state.started = false;
@@ -2764,6 +2991,7 @@ function endMatch(now = performance.now()) {
   $('respawn-overlay').classList.add('hidden');
   $('resume-overlay').classList.add('hidden');
   $('match-end-kills').textContent = String(state.kills);
+  refreshMatchProgress();
 
   if (rewardRound) {
     // Paid rounds settle straight after the round, not through the lobby dialog.
@@ -2795,6 +3023,8 @@ function endMatch(now = performance.now()) {
 
 function returnToLobby() {
   stopMatchMusic();
+  stopAmbience();
+  refreshMatchProgress();
   rewardRound = null;
   referee.stop();
   vfx.clear();
@@ -2863,6 +3093,7 @@ function startDash() {
   state.dashDir.copy(direction.normalize());
   state.dashTimer = DASH_DURATION;
   state.dashCooldown = DASH_COOLDOWN;
+  playSound('dash', state.playerAvatar, 0.55);
 }
 
 function updatePlayer(dt, now) {
@@ -2886,7 +3117,9 @@ function updatePlayer(dt, now) {
   state.pos.y = Math.max(standFloor, feetBeforeStance) + state.eyeHeight;
   const forwardInput = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
   const strafeInput = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-  const speed = char.speed * (1 - 0.4 * (state.adsAmount || 0));
+  const depthNow = state.world.waterLevel != null ? Math.max(0, state.world.waterLevel - (state.pos.y - state.eyeHeight)) : 0;
+  const wading = depthNow > 0.05;
+  const speed = char.speed * (1 - 0.4 * (state.adsAmount || 0)) * (wading ? 0.82 : 1);
 
   const forward = new THREE.Vector3(-Math.sin(state.yaw), 0, -Math.cos(state.yaw));
   const right = new THREE.Vector3(Math.cos(state.yaw), 0, -Math.sin(state.yaw));
@@ -2895,6 +3128,7 @@ function updatePlayer(dt, now) {
     state.slideDir.copy(move).normalize();
     state.slideSpeed = Math.max(state.slideSpeed, speed * 1.3);
     state.slideTimer = SLIDE_DURATION;
+    playSound('slide', state.playerAvatar, 0.42);
   }
   if (!state.crouching) { state.slideTimer = 0; state.slideSpeed = 0; }
   state.dashCooldown = Math.max(0, state.dashCooldown - dt);
@@ -2933,7 +3167,14 @@ function updatePlayer(dt, now) {
     }
   }
 
-  if (keys.has('Space') && state.grounded) { state.velY = 5.2; state.grounded = false; }
+  if (keys.has('Space') && state.grounded) {
+    state.velY = 5.2;
+    state.grounded = false;
+    state.stepDistance = 0.55;
+    playSound('jump', state.playerAvatar, 0.4);
+  }
+  const wasAirborne = !state.grounded;
+  const fallSpeed = state.velY;
   state.velY -= 15 * dt;
   let feet = state.pos.y - state.eyeHeight + state.velY * dt;
   const landing = state.world.floorAt(state.pos.x, state.pos.z, Math.max(feet, state.pos.y - state.eyeHeight) + 0.05);
@@ -2941,12 +3182,39 @@ function updatePlayer(dt, now) {
     feet = landing;
     state.velY = 0;
     state.grounded = true;
+    const impactSpeed = -fallSpeed;
+    if (wasAirborne && impactSpeed > 2.4) {
+      playSound('land', state.playerAvatar, Math.min(0.78, 0.3 + impactSpeed * 0.075));
+    }
   } else {
     state.grounded = false;
   }
   state.pos.y = feet + state.eyeHeight;
 
   state.playerSpeed = Math.hypot(state.pos.x - previousX, state.pos.z - previousZ) / Math.max(dt, 0.001);
+
+  // Footsteps on sand/surface, sloshing splashes in the shallows.
+  const depthAfter = state.world.waterLevel != null ? Math.max(0, state.world.waterLevel - (state.pos.y - state.eyeHeight)) : 0;
+  const inWater = depthAfter > 0.05;
+  if (inWater && state.grounded && state.playerSpeed > 0.5) {
+    state.wadeSfxTimer -= dt;
+    if (state.wadeSfxTimer <= 0) {
+      playSound('splash', state.playerAvatar, 0.34);
+      state.wadeSfxTimer = 0.38 + Math.random() * 0.12;
+    }
+  } else if (!inWater) {
+    state.wadeSfxTimer = 0;
+  }
+  if (state.grounded && state.playerSpeed > 0.55) {
+    state.stepDistance += state.playerSpeed * dt;
+    const stride = state.crouching ? 1.05 : (inWater ? 1.15 : 0.82);
+    if (state.stepDistance >= stride) {
+      state.stepDistance = 0;
+      if (!inWater) playSound(randomFootstep(), state.playerAvatar, state.crouching ? 0.2 : 0.4);
+    }
+  } else if (!state.grounded) {
+    state.stepDistance = Math.max(state.stepDistance, 0.5);
+  }
   if (state.playerAvatar) {
     const avatar = state.playerAvatar;
     avatar.group.position.set(state.pos.x, state.pos.y - state.eyeHeight, state.pos.z);
@@ -2965,6 +3233,7 @@ function updatePlayer(dt, now) {
       state.ammo = rounds;
       state.reserve -= rounds;
       if (w.id === 'launcher' && rounds > 0) setLauncherWarhead(true); // fresh rocket seated
+      if (state.playerAvatar) playSound('reloadEnd', state.playerAvatar, 0.55);
       addFeed('MAGAZINE READY');
     }
   }
@@ -4036,7 +4305,12 @@ function beginMatch(online) {
   state.matchId = 'arena-' + Date.now().toString(36);
   clearLobbyPreviews();
   setupWorld(state.mapId);
+  state.ammo = weaponById(state.weaponId).magazine;
   state.reserve = startingReserve(state.weaponId);
+  state.reloading = 0;
+  state.stepDistance = 0;
+  state.wadeSfxTimer = 0;
+  state.lastImpactSfxAt = 0;
   state.combo = 0;
   state.started = true;
   state.roundEnded = false;
@@ -4068,6 +4342,8 @@ function beginMatch(online) {
   if (!online) requestLock();
   updateHUD();
   stopMatchMusic();
+  playUiSound('roundStart', 0.58);
+  startAmbience(state.mapId);
 }
 
 function startPractice() {
@@ -4643,6 +4919,10 @@ if (inviteCode) {
 paintNetworkSwitch();
 paintMusicToggle();
 $('music-toggle').addEventListener('click', () => setMusicEnabled(!musicEnabled));
+document.addEventListener('click', (event) => {
+  const button = event.target && event.target.closest ? event.target.closest('button') : null;
+  if (button && !button.disabled) playUiSound('uiClick', 0.22);
+}, true);
 for (const eventName of ['pointerdown', 'keydown']) {
   document.addEventListener(eventName, () => { if (inMainMenu()) startMenuMusic(); }, { passive: true });
 }
@@ -4657,5 +4937,5 @@ setInterval(() => { if (!document.hidden) { refreshWalletBalance(); refreshWalle
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshWalletBalance(); refreshWalletRewards(); } });
 
 // Small inspection surface for demos and automated smoke tests.
-window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards, referee, musicState: () => ({ enabled: musicEnabled, playing: musicPlaying(), ready: !!musicBuffer, context: audioListener.context.state }), viewState: () => viewModel ? { visible: viewModel.visible, pos: viewModel.position.toArray().map((v) => +v.toFixed(3)), adsPose: viewModel.userData.adsPose, hipPose: viewModel.userData.hipPose, bounds: viewModel.userData.bounds, fov: +camera.fov.toFixed(1), cam: camera.position.toArray().map((v) => +v.toFixed(2)), adsAmount: +(state.adsAmount || 0).toFixed(3) } : null };
+window.ArenaGame = { state, setupWorld, selectWeapon, registerKill, spawnMedkit, PICKUP, createAvatar, attemptFire, killPlayer, completeRespawn, endMatch, returnToLobby, joinGame, createRoom, joinRoom, startHostedMatch, beginMatch, countQueuePlayers, canStartMatch, normalizeRoomCode, attachAvatarWeapon, loadSoldierModel, loadWeaponModels, playClip, vfx, rewards, referee, audioState: () => ({ buffers: Array.from(audioBuffers.keys()), ambience: ambienceName, ambiencePlaying: !!(ambiencePlayer && ambiencePlayer.isPlaying), context: audioListener.context.state, uiAssets: SOUND_FILES }), musicState: () => ({ enabled: musicEnabled, playing: musicPlaying(), ready: !!musicBuffer, context: audioListener.context.state }), viewState: () => viewModel ? { visible: viewModel.visible, pos: viewModel.position.toArray().map((v) => +v.toFixed(3)), adsPose: viewModel.userData.adsPose, hipPose: viewModel.userData.hipPose, bounds: viewModel.userData.bounds, fov: +camera.fov.toFixed(1), cam: camera.position.toArray().map((v) => +v.toFixed(2)), adsAmount: +(state.adsAmount || 0).toFixed(3) } : null };
 requestAnimationFrame(frame);
